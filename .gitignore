@@ -1,0 +1,6 @@
+# Echte Finanzdaten gehoeren nie in ein oeffentliches Repository
+Backups/
+*backup*.json
+*.hbk
+*.csv
+node_modules/
