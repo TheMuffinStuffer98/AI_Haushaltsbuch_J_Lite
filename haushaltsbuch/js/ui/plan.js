@@ -4,10 +4,11 @@ import * as calc from '../core/calc.js';
 import { openSheet, confirmDialog, toast } from './sheet.js';
 import { buildForm, formSheet, readMoney } from './form.js';
 import {
-  card, cardHead, row, rows, empty, meter, button, category, stat, amountClass, signed, percent,
+  card, cardHead, row, rows, empty, meter, button, category, stat, amountClass, signed, percent, activeAccounts,
   monthStepper, intervalLabel, shortDate, longDate, accountName
 } from './common.js';
 import { openRecurring } from './recurring.js';
+import { openAccount } from './more.js';
 import { setPlan, setOverride, adjustPot, saveGoal, allocate, deleteGoal } from '../core/actions.js';
 import { periodLabel, addDays } from '../core/dates.js';
 
@@ -45,6 +46,9 @@ function budgetView() {
         line('− Budgets', env.budgetTotal),
         line('= Noch zu verteilen', toAssign, `total ${toAssign < 0 ? 'neg' : ''}`)),
       toAssign < 0 ? h('p', { class: 'small neg', text: 'Du hast mehr verplant, als da ist.' }) : null,
+      month.ledger ? h('p', { class: `small ${env.buffer < 0 ? 'neg' : 'muted'}`, text: env.buffer < 0
+        ? `Auf dem Konto fehlen dafür ${money(-env.buffer)}.`
+        : `Mit deinem echten Kontostand sind gerade ${money(env.buffer)} nicht verplant.` }) : null,
       h('div', { class: 'btnrow' },
         button('Budgetplan ändern', () => openBudget(key), 'primary'),
         button('Nur diesen Monat', () => openOverride(key)))),
@@ -232,25 +236,33 @@ function goalView() {
   const { state, today } = app;
   const pots = calc.pots(state, today);
   const list = [...state.goals].sort((a, b) => Number(a.done) - Number(b.done));
+  // Mit Tagesgeld-Stand wird Gespartes dort geändert, nicht abgeglichen.
+  const spar = activeAccounts().filter((a) => a.type === 'spar');
+  const openSavings = pots.linked
+    ? () => openAccount(spar.find((a) => a.opening !== null) || spar[0])
+    : () => openPot('savings', 'Gespart', pots.savings);
   return [
     card('Töpfe',
       rows([
-        row({ lead: '🐖', title: 'Gespart', sub: `${money(pots.unallocated)} noch keinem Ziel zugeordnet`, end: money(pots.savings), endClass: amountClass(pots.savings), onClick: () => openPot('savings', 'Gespart', pots.savings) }),
+        row({ lead: '🐖', title: 'Gespart', sub: `${money(pots.unallocated)} noch keinem Ziel zugeordnet`, end: money(pots.savings), endClass: amountClass(pots.savings), onClick: openSavings }),
         row({ lead: '🛟', title: 'Rücklagen', sub: 'Für seltene Kosten und Notfälle', end: money(pots.reserve), endClass: amountClass(pots.reserve), onClick: () => openPot('reserve', 'Rücklagen', pots.reserve) })
       ]),
-      h('p', { class: 'hint', text: 'Stimmt ein Topf nicht mit deinem Konto überein? Antippen und abgleichen.' })),
+      h('p', { class: 'hint', text: pots.linked ? 'Gespartes kommt aus deinem Tagesgeld.' : 'Stimmt ein Topf nicht mit deinem Konto überein? Antippen und abgleichen.' })),
     ...(list.length ? list.map(goalCard) : [empty('Noch keine Ziele', 'Urlaub, neues Handy, Führerschein: leg ein Ziel an und verteile dein Gespartes darauf.', null)]),
     button('Neues Ziel', () => openGoal(), 'primary block')
   ];
 }
 
 function openPot(pot, label, current) {
+  const { linked } = calc.pots(app.state, app.today);
   formSheet({
     title: `${label} abgleichen`,
-    intro: `Laut App: ${money(current)}. Trag ein, was wirklich da ist. Die Differenz wird als Korrektur vermerkt.`,
+    intro: linked
+      ? `Laut App: ${money(current)}. Rücklagen sind ein Teil von deinem Tagesgeld. Trag ein, wie viel davon es sein soll.`
+      : `Laut App: ${money(current)}. Trag ein, was wirklich da ist. Die Differenz wird als Korrektur vermerkt.`,
     fields: [
       { key: 'target', label: 'Tatsächlicher Stand in Euro', type: 'money', value: Math.abs(current), required: true },
-      { key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: current < 0 }
+      ...(linked ? [] : [{ key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: current < 0 }])
     ],
     saveLabel: 'Abgleichen',
     submit: (v) => { run((s) => adjustPot(s, pot, v.negative ? -v.target : v.target, app.today)); }

@@ -148,3 +148,37 @@ Budget-Seite als Rechnung von oben nach unten: Einnahmen, − Sparen, − Rückl
 Dunkel: bg #0D1016, surface #171B22, raised #212731, hero #1B2242, text #F2F4F8, muted #A0A9B8, line #2A313C, accent #8FA2FF, on-accent #0D1016, good #4FD1A5, warn #F0B35A, danger #FF8A7A, Serien #6F8AF2 #D07A2A #1FA37E.
 Hell: bg #F4F5F9, surface #FFFFFF, raised #ECEEF5, hero #E4E8FF, text #151A26, muted #5A6374, line #DDE1EA, accent #4053C8, on-accent #FFFFFF, good #0B7A58, warn #8A5A0C, danger #B8362A, Serien #4F6BE0 #C9731A #0B7F63.
 Karten ohne Rahmen, Trennung durch Fläche und Abstand; Radius 20; mehr Luft (Karten-Innenabstand 18, Abstand 14). Keine Verläufe, kein Leuchten, kein Glas. Icons in runder Fläche (raised, 40px). Beträge ui-rounded, Hero 52px-Klasse per clamp. `pos` nutzt good statt accent.
+
+# Version 2.2: Echtes Geld, Tagesgeld, Depot
+
+Ersetzt: „frei = Lohn minus …“ für den laufenden Monat, sobald jedes aktive Girokonto einen Stand hat.
+
+**Kern (fertig, getestet):** `calc.ledger(state,key,today)` → `null` oder `{cash, income, cards, due, held, heldOpen, refund, shared, planned, pendingOut, hasSavingAccount, free}`; `free = cash + income + planned + pendingOut + shared + refund − cards − due − held`. `summary()`/`envelopes().month` haben `ledger` (null = Rechnung mit dem Lohn, auch für andere Monate) und nutzen `ledger.free`. `calc.wealth(state,today)` → `{everyday, savings, depot, cards, total}`. `pots().linked` = Gespartes kommt aus den Tagesgeldkonten, Rücklagen sind ein Teil davon; `adjustPot('savings')` wirft dann. `actions.setSavingsDone(state,key,done)`. Kontoarten: `giro, spar, depot, bar, kredit`, `SAVING_TYPES` in model.js.
+
+**UI**
+- **Konten:** Arten Girokonto, Tagesgeld / Sparkonto, Depot, Kreditkarte; mehrere je Art möglich. Beim Depot heißt das Feld „Aktueller Depotwert“ (Hinweis: „Trag den Wert ab und zu nach. Kursänderungen kennt die App nicht.“), kein Minus-Feld bei spar/depot.
+- **Mehr → Dein Geld:** Gruppen Alltag (Giro, Bargeld, Karten), Erspartes (spar), Depot, unten „Gesamt“ (wealth.total). Gespart/Rücklagen als Aufteilung nur unter Plan → Ziele; ist pots.linked false, wie bisher zusätzlich hier.
+- **Start, „So setzt sich das zusammen“** mit ledger: „Auf Girokonto und Bargeld“, „+ Einnahmen, die noch kommen“, „+ Vom Tagesgeld, geplant“ (pendingOut), „± Schon eingetragen, später im Monat“ (planned), „− Kreditkarte, noch nicht abgebucht“, „− Fixkosten, noch fällig“, „− Sparrate, noch nicht umgebucht“ (ohne Sparkonto: „− Zurückgelegt, liegt auf dem Girokonto“), „+ Aus Erspartem bezahlt, noch nicht zurückgeholt“ (refund), „± Gemeinsame Kosten, noch offen“ (shared), „= Noch zum Ausgeben“. Nullzeilen weglassen. Ohne ledger: bisherige Rechnung.
+- **Start, Sparrate:** ist hasSavingAccount und heldOpen > 0, im Hero eine Zeile „Noch X aufs Tagesgeld“ (X = heldOpen, der Teil ohne anstehenden Dauerauftrag) mit Knöpfen „Umbuchen“ (Erfassen als Umbuchung, Betrag, Standard-Giro → erstes spar, sonst depot, vorausgefüllt) und „Schon erledigt“ (setSavingsDone für den laufenden Monat, mit Rückgängig-Toast).
+- **Start ohne ledger:** Hinweis im Hero „Trag deinen Kontostand ein, dann rechne ich mit deinem echten Geld.“ mit Knopf, der das erste Girokonto ohne Stand öffnet.
+- **Plan, laufender Monat mit ledger:** unter „= Noch zu verteilen“ Satz „Auf dem Konto sind davon gerade X nicht verplant.“ (buffer), bei Minus rot „Auf dem Konto fehlen dafür X.“
+- **Ziele/Töpfe:** bei linked öffnet Gespart das erste Tagesgeldkonto statt Abgleich; Text „Gespartes kommt aus deinem Tagesgeld.“
+- **Ersteinrichtung:** zusätzlich „Tagesgeld (falls vorhanden)“ und „Sparrate für diesen Monat ist schon überwiesen“ (nur sichtbar, wenn Sparrate eingegeben). Legt Konto „Tagesgeld“ (spar) mit Stand an, setzt ggf. setSavingsDone.
+- **Kontoauswahl:** Ausgabe, Einnahme, Ausgleich und deren Vorlagen: kein Depot zur Wahl (außer schon gesetzt). Umbuchung: alle. „Auf Konto“ bei neuer Umbuchung: erstes spar, falls vorhanden.
+
+# Version 2.3: Monatsabschluss und Geldfluss
+
+**Kern (fertig, getestet):**
+- `calc.monthClose(state,today)` → `null` oder `{key, rest, options[1..3], suggested, from, to, incomePending}`; `calc.afterMove(state,{amount,from,to},today)` → `{free, buffer, balance}`; `actions.closeMonth(state,key,{amount,from,to},today)` bucht um (amount 0 = nur abhaken), gibt Rückgängig-Funktion zurück.
+- `calc.moneyFlow(state,key,today)` → `{key, past, sources:[{id,label,amount,kind?}], uses:[{id,label,amount,done,kind,icon?,budget?,over?}], total, budgets}`; Summe links = Summe rechts = total. uses.kind: fix, budget, saving, free, gap. sources.kind: missing.
+
+**UI Monatsabschluss:** Karte auf Start direkt unter dem Hero, nur wenn monthClose nicht null. Titel „Dezember ist geschafft“, groß „800 € übrig“, „Aufs Tagesgeld legen?“ (Depot: „Ins Depot legen?“), Chips für options (suggested vorgewählt) und „Anderer Betrag“ (blendet Betragsfeld ein). Darunter live aus afterMove: „200 € davon kommen aus dem Januar. Danach bleiben dir 1.000 € zum Ausgeben.“ (erster Satz nur, wenn Betrag > rest). Warnungen: balance < 0 „Dein Girokonto wäre dann im Minus.“; sonst buffer < 0 „Dann fehlen X für deine Budgets.“ Ist incomePending > 0: „Dein Lohn ist noch nicht da. Warte am besten so lange.“ Mehrere Sparziele (spar/depot): Auswahl des Kontos. Knöpfe „Umbuchung eintragen“ und „Diesmal nicht“ (amount 0), beide mit Rückgängig-Toast. Kleiner Hinweis: „Die Überweisung selbst machst du bei deiner Bank.“ Solange die Karte da ist, entfällt im Hero die Zeile „Noch X aufs Tagesgeld“.
+
+**UI Geldfluss:** eigene Seite `#/mehr/geldfluss` („Geldfluss“, Icon 🌊 in der Mehr-Liste ganz oben), dazu auf Start im Hero neben „So setzt sich das zusammen“ ein Textlink „Geldfluss ansehen“. Monatsumschalter wie im Plan (vergangene, laufender, künftige).
+Sankey als SVG in `js/ui/flow.js`, selbst gerechnet, keine Bibliothek:
+- Hochformat-tauglich: links Quellen, rechts Ziele, dazwischen gebogene Bänder; Knoten als schmale Balken (10px, 2px Lücke Fläche). Quellen laufen in einen gemeinsamen schmalen Mittelbalken, von dort zu den Zielen.
+- Beschriftung rechts neben bzw. im Platz der Ziele in Textfarbe (nie Serienfarbe): Name, darunter „120 € von 300 €“ (budget), „800 €“ (ganz erledigt), „noch 300 €“ (nichts erledigt, kind saving), bei over „70 € drüber“. Mindestabstand pro Ziel, damit Texte nie überlappen: Bandhöhe proportional, Ziel-Slots mindestens Texthöhe. Höchstens 7 Budgets einzeln, der Rest als „Weitere“.
+- Farben: budget --s1, fix --s2, saving --s3, free neutral (--muted), missing/gap --danger. Band zweiteilig: erledigter Anteil deckend (ca. .85), offener Anteil blass (ca. .28), erledigt oben. Legende: „kräftig: schon ausgegeben“, „blass: noch geplant“.
+- viewBox-Breite an die echte Kartenbreite anpassen (ResizeObserver oder Breite beim Zeichnen), damit Schrift wirklich ≥ 12px bleibt und mit der Schriftgröße mitwächst.
+- Antippen/Tastatur auf ein Ziel hebt es hervor und zeigt darunter eine Zeile mit Details und bei budget den Link „Ausgabe eintragen“. role="img" mit Zusammenfassung, darunter „Als Tabelle“ (wie beim Verlauf). Beträge verbergen greift überall.
+- Leerzustand, wenn total 0. prefers-reduced-motion beachten; keine Dauer-Animation.

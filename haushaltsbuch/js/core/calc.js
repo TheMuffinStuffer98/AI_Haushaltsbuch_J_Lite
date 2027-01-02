@@ -1,5 +1,6 @@
 // Reine Finanzlogik. Alle Beträge in Cent, "today" immer als Parameter.
 import { addDays, addMonths, diffDays, periodOf, periodRange, shiftPeriod, weekRange } from './dates.js';
+import { SAVING_TYPES } from './model.js';
 import { fmt, splitShares, pctByIncome } from './money.js';
 
 export { splitShares, pctByIncome };
@@ -136,15 +137,21 @@ export function summary(state, key, today) {
   const spent = sum(items, budgetAmount);
   const spentFixed = sum(items.filter((t) => t.recurringId), budgetAmount);
   const due = sum(pendingExpenses(upcomingOfPeriod(state, key)), (u) => u.myAmount);
-  const free = available - spent - due;
+  const money = isCurrent ? ledger(state, key, today) : null;
+  const free = money ? money.free : available - spent - due;
   const daysLeft = isPast ? 0 : diffDays(isCurrent ? today : from, to) + 1;
 
   let forecast = null;
+  let forecastFree = null;
   if (isPast) {
     forecast = spent;
+    forecastFree = available - spent;
   } else if (isCurrent) {
     const rest = forecastRest(state, today, from, to, items);
-    if (rest !== null) forecast = spent + due + rest;
+    if (rest !== null) {
+      forecast = spent + due + rest;
+      forecastFree = free - rest;
+    }
   }
 
   return {
@@ -154,7 +161,8 @@ export function summary(state, key, today) {
     upcoming: due, free, daysLeft,
     perDay: daysLeft > 0 ? Math.floor(Math.max(0, free) / daysLeft) : 0,
     forecast,
-    forecastFree: forecast === null ? null : available - forecast,
+    forecastFree,
+    ledger: money,
     savingsRate: income > 0 ? clamp01((income - spent - due) / income) : null,
     fixedRatio: income > 0 ? clamp01((spentFixed + due) / income) : null,
   };
@@ -180,6 +188,199 @@ export function categoryStatus(state, key) {
       };
     })
     .filter((x) => !x.category.archived || x.spent > 0 || x.upcoming > 0);
+}
+
+/* ---------- Echtes Geld ---------- */
+
+const isSaving = (account) => !!account && SAVING_TYPES.includes(account.type);
+
+/** Alle aktiven Girokonten, wenn jedes einen Stand hat; sonst null. */
+function trackedGiros(state) {
+  const giros = state.accounts.filter((a) => a.type === 'giro' && !a.archived);
+  return giros.length && giros.every((a) => a.opening !== null) ? giros : null;
+}
+
+/** Erster Budgetmonat, ab dem der Girostand bekannt ist, oder null. */
+function trackedSince(state) {
+  const giros = trackedGiros(state);
+  if (!giros) return null;
+  const first = giros.map((a) => a.openingDate).filter(Boolean).sort()[0];
+  return first ? periodOf(first, startDayOf(state)) : state.plan.start;
+}
+
+/**
+ * Was vom Geld auf Girokonto und Bargeld bis zum Monatsende wirklich frei ist.
+ * Umbuchungen aufs Tagesgeld oder Depot senken den Betrag von selbst. Die Sparrate bleibt
+ * reserviert, bis sie umgebucht ist. null, solange ein Girokonto keinen Stand hat.
+ */
+export function ledger(state, key, today) {
+  const since = trackedSince(state);
+  if (since === null) return null;
+  const { to } = periodRange(key, startDayOf(state));
+  const account = (id) => state.accounts.find((a) => a.id === id);
+  const everyday = state.accounts.filter((a) => a.type === 'bar' || (a.type === 'giro' && !a.archived));
+  const cards = state.accounts.filter((a) => a.type === 'kredit' && !isSaving(account(a.debitAccount)));
+  const cashAt = (date) => sum(everyday, (a) => accountBalance(state, a, date));
+  const cardsAt = (date) => sum(cards, (a) => cardStatus(state, a, date).open);
+
+  const cash = cashAt(today);
+  const cardsOpen = cardsAt(today);
+  // Schon eingetragene Buchungen mit Datum zwischen morgen und Monatsende
+  const planned = (cashAt(to) - cardsAt(to)) - (cash - cardsOpen);
+
+  const pending = upcomingOfPeriod(state, key);
+  const fromEveryday = (u) => !isSaving(account(u.recurring.accountId));
+  const income = sum(pending.filter((u) => u.recurring.type === 'income' && fromEveryday(u)), (u) => u.amount);
+  const due = sum(pendingExpenses(pending).filter(fromEveryday), (u) => u.myAmount);
+
+  const items = txOfPeriod(state, key);
+  const moves = (x) => x.type === 'transfer' && isSaving(account(x.toAccountId)) !== isSaving(account(x.accountId));
+  const inward = (x) => isSaving(account(x.toAccountId));
+  const moved = items.filter(moves);
+  const movedIn = sum(moved.filter(inward), (t) => t.amount);
+  const movedOut = sum(moved.filter((t) => !inward(t)), (t) => t.amount);
+  const orders = pending.filter((u) => moves(u.recurring));
+  const pendingIn = sum(orders.filter((u) => inward(u.recurring)), (u) => u.amount);
+  const pendingOut = sum(orders.filter((u) => !inward(u.recurring)), (u) => u.amount);
+
+  const funded = (list) => sum(list.filter((t) => t.type === 'expense' && t.fund !== 'month' && !isSaving(account(t.accountId))), myShare);
+  const rateOf = (k) => { const p = planFor(state, k); return p.savings + p.reserve; };
+  const rate = state.settings.savingsDone === key ? 0 : rateOf(key);
+  const hasSavingAccount = state.accounts.some((a) => isSaving(a) && !a.archived);
+
+  let held;
+  let refund = 0;
+  if (hasSavingAccount) {
+    held = Math.max(pendingIn, rate - movedIn);
+    // Aus Erspartem bezahlt, aber noch nicht vom Sparkonto zurückgeholt
+    refund = Math.max(0, funded(items) - movedOut - pendingOut);
+  } else {
+    // Ohne Sparkonto liegt alles Zurückgelegte mit auf dem Girokonto
+    const { from } = periodRange(since, startDayOf(state));
+    held = rate;
+    for (let k = since, guard = 0; k < key && guard < 1200; k = shiftPeriod(k, 1), guard++) if (incomeOf(state, k) > 0) held += rateOf(k);
+    held = Math.max(0, held - funded(state.tx.filter((t) => t.date >= from && t.date <= to)));
+  }
+  held = Math.max(0, held);
+  // Der Teil, für den noch kein Dauerauftrag ansteht
+  const heldOpen = Math.max(0, held - pendingIn);
+  const shared = sum(state.people, (p) => personBalance(state, p.id));
+
+  return {
+    cash, income, cards: cardsOpen, due, held, heldOpen, refund, shared, planned, pendingOut, movedIn, movedOut, hasSavingAccount,
+    free: cash + income + planned + pendingOut + shared + refund - cardsOpen - due - held,
+  };
+}
+
+/** Runde Beträge über dem Rest: nächster Hunderter und nächster Fünfhunderter (bei kleinen Resten feiner). */
+function roundUps(rest) {
+  const steps = rest < 20000 ? [1000, 5000] : [10000, 50000];
+  return [...new Set([rest, ...steps.map((step) => (Math.floor(rest / step) + 1) * step)])].sort((a, b) => a - b);
+}
+
+/**
+ * Monatsabschluss: Was lag am Ende des Vormonats auf den Girokonten, offene Karten abgezogen?
+ * null, wenn es nichts abzuschließen gibt.
+ */
+export function monthClose(state, today) {
+  const startDay = startDayOf(state);
+  const current = periodOf(today, startDay);
+  const key = shiftPeriod(current, -1);
+  const { to } = periodRange(key, startDay);
+  const giros = trackedGiros(state);
+  const targets = state.accounts.filter((a) => isSaving(a) && !a.archived);
+  if (!giros || !targets.length || (state.settings.closedMonth ?? '') >= key) return null;
+  if (giros.some((a) => a.openingDate && a.openingDate > to)) return null;
+
+  const then = { ...state, tx: state.tx.filter((t) => t.date <= to) };
+  const cards = state.accounts.filter((a) => a.type === 'kredit' && giros.some((g) => g.id === a.debitAccount));
+  const debts = sum(state.people, (p) => Math.min(0, personBalance(then, p.id)));
+  const rest = sum(giros, (a) => accountBalance(then, a, to)) - sum(cards, (a) => cardStatus(then, a, to).open) + debts;
+  const now = ledger(state, current, today);
+  if (rest <= 0 || now.movedIn >= rest) return null;
+
+  const from = giros.find((a) => a.id === state.settings.defaultAccount) ?? giros[0];
+  const target = targets.find((a) => a.type === 'spar') ?? targets[0];
+  const options = roundUps(rest);
+  const fits = options.filter((amount) => {
+    const after = afterMove(state, { amount, from: from.id, to: target.id }, today);
+    return after.buffer >= 0 && after.balance >= 0;
+  });
+  return { key, rest, options, suggested: fits.at(-1) ?? options[0], from: from.id, to: target.id, incomePending: now.income };
+}
+
+/** Wie sähe der laufende Monat nach dieser Umbuchung aus? */
+export function afterMove(state, { amount, from, to }, today) {
+  const move = { id: 'vorschau', type: 'transfer', amount, date: today, accountId: from, toAccountId: to, fund: 'month', split: null, created: 0 };
+  const next = { ...state, tx: [...state.tx, move] };
+  const { free, buffer } = envelopes(next, periodOf(today, startDayOf(state)), today);
+  return { free, buffer, balance: accountBalance(next, from, today) };
+}
+
+/**
+ * Geldfluss eines Monats: links woher, rechts wohin. Beide Seiten haben immer dieselbe Summe.
+ * "done" ist der Teil, der schon ausgegeben oder umgebucht ist; der Rest ist geplant.
+ */
+export function moneyFlow(state, key, today) {
+  const { month, rows, buffer } = envelopes(state, key, today);
+  const money = month.ledger;
+  const status = categoryStatus(state, key);
+  const past = month.isPast;
+  const uses = [];
+  const add = (list, id, label, amount, extra = {}) => { if (amount > 0) list.push({ id, label, amount, ...extra }); };
+  const sizeOf = (r) => (past ? r.spent : Math.max(r.budget, r.spent + r.upcoming));
+
+  const fix = status.filter((r) => r.category.group === 'fix');
+  add(uses, 'fix', 'Fixkosten', sum(fix, sizeOf), { kind: 'fix', done: sum(fix, (r) => r.spent) });
+  for (const r of status.filter((x) => x.category.group !== 'fix').sort((a, b) => sizeOf(b) - sizeOf(a))) {
+    add(uses, r.category.id, r.category.name, sizeOf(r), {
+      kind: 'budget', icon: r.category.icon, done: r.spent, budget: r.budget, over: r.budget > 0 && r.left < 0,
+    });
+  }
+
+  let movedIn = 0;
+  let movedOut = 0;
+  let held = month.savings + month.reserve;
+  const tracked = trackedSince(state);
+  if (money) {
+    ({ movedIn, held } = money);
+    movedOut = money.movedOut + money.pendingOut;
+  } else if (past && tracked !== null && tracked <= key) {
+    const account = (id) => state.accounts.find((a) => a.id === id);
+    const moves = txOfPeriod(state, key).filter((t) => t.type === 'transfer');
+    movedIn = sum(moves.filter((t) => isSaving(account(t.toAccountId)) && !isSaving(account(t.accountId))), (t) => t.amount);
+    movedOut = sum(moves.filter((t) => isSaving(account(t.accountId)) && !isSaving(account(t.toAccountId))), (t) => t.amount);
+    held = 0;
+  }
+  add(uses, 'saving', 'Sparen', movedIn + held, { kind: 'saving', done: past ? movedIn + held : movedIn });
+
+  const sources = [];
+  add(sources, 'income', 'Einnahmen', month.income);
+  add(sources, 'savings', 'Vom Ersparten', movedOut);
+  const inflow = month.income + movedOut;
+  if (past) {
+    const rest = inflow - sum(uses, (u) => u.amount);
+    add(uses, 'free', 'Übrig', rest, { kind: 'free', done: 0 });
+    add(sources, 'before', 'Aus Vormonaten', -rest);
+  } else {
+    add(uses, 'free', 'Nicht verplant', buffer, { kind: 'free', done: 0 });
+    // Was weder Einnahme noch Erspartes ist, lag schon auf dem Konto (oder fehlte dort).
+    const before = sum(uses, (u) => u.amount) - Math.max(0, -buffer) - inflow;
+    add(sources, 'before', 'Schon da', before);
+    add(uses, 'gap', 'Fehlte schon', -before, { kind: 'gap', done: -before });
+    add(sources, 'missing', 'Fehlt noch', -buffer, { kind: 'missing' });
+  }
+  return { key, past, sources, uses, total: sum(uses, (u) => u.amount), budgets: rows.length };
+}
+
+/** Alles zusammen: Alltag, Erspartes, Depot, offene Karten. Konten ohne Stand zählen nicht mit. */
+export function wealth(state, today) {
+  const of = (...types) => sum(state.accounts.filter((a) => types.includes(a.type) && !a.archived), (a) => accountBalance(state, a, today) ?? 0);
+  const everyday = of('giro', 'bar');
+  const savings = of('spar');
+  const depot = of('depot');
+  const cards = sum(state.accounts.filter((a) => a.type === 'kredit'), (a) => cardStatus(state, a, today).open);
+  return { everyday, savings, depot, cards, total: everyday + savings + depot - cards };
 }
 
 /**
@@ -234,6 +435,7 @@ export function pots(state, today) {
   let savings = state.plan.savingsStart;
   let reserve = state.plan.reserveStart;
   const closed = [];
+  const since = trackedSince(state);
 
   for (let key = start, guard = 0; key <= current && guard < 1200; key = shiftPeriod(key, 1), guard++) {
     const income = incomeOf(state, key);
@@ -243,7 +445,8 @@ export function pots(state, today) {
     reserve += plan.reserve;
     if (key < current) {
       const surplus = income - plan.savings - plan.reserve - spentOf(state, key);
-      reserve += surplus;
+      // Ist der Girostand bekannt, bleibt der Rest dort und ist im nächsten Monat frei.
+      if (since === null || key < since) reserve += surplus;
       closed.push({ key, surplus });
     }
   }
@@ -266,8 +469,18 @@ export function pots(state, today) {
     else reserve += a.amount;
   }
 
+  // Mit Tagesgeldkonto ist dessen Stand die Wahrheit; Rücklagen sind ein Teil davon.
+  const savingAccounts = state.accounts.filter((a) => a.type === 'spar' && !a.archived && a.opening !== null);
+  const money = savingAccounts.length ? ledger(state, current, today) : null;
+  if (money) {
+    const total = sum(savingAccounts, (a) => accountBalance(state, a, today)) + money.held - money.refund;
+    reserve = Math.min(Math.max(0, reserve), Math.max(0, total));
+    savings = total - reserve;
+  }
+
   const essentialsAvg = essentialsAverage(state, today);
   return {
+    linked: money !== null,
     savings,
     reserve,
     unallocated: savings - sum(Object.values(goals), (v) => v),

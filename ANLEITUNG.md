@@ -22,11 +22,15 @@ Einmal kurz mit Internet offen lassen: Die Bonerkennung lädt sich im Hintergrun
 ## Erste Schritte
 1. **Mehr → Einstellungen → Budgetmonat**: Gehaltstag einstellen.
 2. **Plan → Fixkosten & Abos → Gehalt**: Termin auf den echten Zahltag setzen (erst nach Schritt 1).
-3. **Mehr → Konten & Karten**: aktuellen Kontostand eintragen und die Karten prüfen.
+3. **Mehr → Konten verwalten**: aktuellen Kontostand eintragen, Tagesgeldkonten, Depots und Karten anlegen. Geld aufs Tagesgeld immer als **Umbuchung** eintragen, nicht als Ausgabe.
 4. **Plan → Budget**: Beträge für Lebensmittel, Freizeit usw. festlegen. Dieses Geld ist dann reserviert, jede Ausgabe geht aus dem passenden Budget.
 5. **Mehr → Gemeinsame Kosten**: Person anlegen und Aufteilung festlegen.
 6. **Mehr → Projekte**: „Umzug“ mit eigenem Budget anlegen.
 7. **Mehr → Daten & Backup**: Backup mit Passwort erstellen.
+
+**Monatswechsel:** Ist vom Vormonat etwas übrig, zeigt **Start** eine Karte. Betrag antippen, **Umbuchung eintragen**, dann bei deiner Bank überweisen.
+
+**Geldfluss:** **Start → Geldfluss ansehen** zeigt, woher dein Geld kommt und wohin es geht. Blass ist geplant, kräftig ist schon erledigt.
 
 ## Backup
 Einmal im Monat ein Backup in „Dateien“ oder iCloud Drive legen. Die App erinnert daran. Backups gehören **nie** in das öffentliche Repository.

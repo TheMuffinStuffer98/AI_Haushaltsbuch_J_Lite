@@ -4,9 +4,9 @@ import { h, clear, nextId } from './dom.js';
 import { icon } from './icons.js';
 import { app, run, money, currentPeriod } from './ctx.js';
 import { openSheet, toast } from './sheet.js';
-import { segmented, selectEl, toggle, wrapField, readMoney, formSheet } from './form.js';
+import { segmented, selectEl, setOptions, toggle, wrapField, readMoney, formSheet } from './form.js';
 import {
-  byId, button, accountOptions, accountName, fundOptions, personName, activeAccounts
+  byId, button, accountOptions, payOptions, firstSaving, accountName, fundOptions, personName, activeAccounts
 } from './common.js';
 import { toInput } from '../core/money.js';
 import { uid } from '../core/model.js';
@@ -47,8 +47,14 @@ export function openEntry(tx = null, preset = {}) {
   const payee = h('input', { id: ids.payee, type: 'text', autocomplete: 'off', maxlength: 80, value: base.payee || '' });
   const date = h('input', { id: ids.date, type: 'date', value: base.date || app.today });
   const defaultAccount = base.accountId || state.settings.defaultAccount;
-  const account = selectEl(accountOptions(defaultAccount), defaultAccount, { id: ids.account });
-  const fallbackTo = base.toAccountId || (activeAccounts().find((a) => a.id !== account.value)?.id ?? '');
+  // Ausgaben und Einnahmen ohne Depot, Umbuchungen mit allen Konten.
+  const optionsFor = (kind) => (kind === 'transfer' ? accountOptions : payOptions)(base.accountId);
+  const account = selectEl(optionsFor(draft.type), defaultAccount, { id: ids.account });
+  const fallbackTo = base.toAccountId
+    || (firstSaving('spar', account.value) || activeAccounts().find((a) => a.id !== account.value))?.id || '';
+  function fillAccounts() {
+    setOptions(account, optionsFor(draft.type), account.value || state.settings.defaultAccount);
+  }
   const toAccount = selectEl(accountOptions(base.toAccountId), fallbackTo, { id: ids.to });
   const fund = selectEl(fundOptions(base.fund), base.fund || 'month', { id: nextId() });
   const project = selectEl([['', 'Kein Projekt'], ...state.projects.filter((p) => !p.closed || p.id === base.projectId).map((p) => [p.id, `${p.icon} ${p.name}`])],
@@ -208,6 +214,7 @@ export function openEntry(tx = null, preset = {}) {
 
   function refresh() {
     const isTransfer = draft.type === 'transfer';
+    fillAccounts();
     tilesField.el.hidden = isTransfer;
     f.payee.el.hidden = isTransfer;
     chips.hidden = isTransfer;
@@ -229,6 +236,7 @@ export function openEntry(tx = null, preset = {}) {
       draft.type = result.type;
       type.set(result.type);
       draft.categoryId = null;
+      fillAccounts();
     }
     if (result.amount) amount.value = toInput(result.amount);
     if (result.payee !== undefined && result.payee !== null) payee.value = result.payee;
@@ -546,7 +554,7 @@ function openSettlementEdit(tx) {
     fields: [
       { key: 'amount', label: 'Betrag in Euro', type: 'money', value: tx.amount, required: true, positive: true },
       { key: 'date', label: 'Datum', type: 'date', value: tx.date, required: true },
-      { key: 'accountId', label: 'Konto', type: 'select', options: accountOptions(tx.accountId), value: tx.accountId },
+      { key: 'accountId', label: 'Konto', type: 'select', options: payOptions(tx.accountId), value: tx.accountId },
       { key: 'note', label: 'Notiz', type: 'text', value: tx.note }
     ],
     extra: [{ label: 'Löschen', kind: 'danger', onClick: (s) => { s.close(); removeTx(tx.id); } }],

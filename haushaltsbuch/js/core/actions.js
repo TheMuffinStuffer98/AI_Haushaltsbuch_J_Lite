@@ -367,11 +367,34 @@ export function deleteCategory(state, id) {
 
 /* ---------- Töpfe & Ziele ---------- */
 
+/** Sparrate dieses Monats war schon überwiesen, bevor die Kontostände eingetragen wurden. */
+export function setSavingsDone(state, key, done = true) {
+  need(isMonthKey(key), 'Ungültiger Monat.');
+  state.settings.savingsDone = done ? key : null;
+}
+
+/** Monatsabschluss: bucht den Betrag um (0 = nichts umbuchen) und gibt eine Rückgängig-Funktion zurück. */
+export function closeMonth(state, key, { amount = 0, from, to } = {}, today = localToday()) {
+  need(isMonthKey(key), 'Ungültiger Monat.');
+  const before = state.settings.closedMonth ?? null;
+  const tx = amount ? addTx(state, { type: 'transfer', amount, date: today, accountId: from, toAccountId: to, note: 'Monatsabschluss' }) : null;
+  state.settings.closedMonth = key;
+  return () => {
+    state.settings.closedMonth = before;
+    if (tx) removeWhere(state.tx, (t) => t.id === tx.id);
+  };
+}
+
 /** Gleicht den rechnerischen Topfstand auf den tatsächlichen an. */
 export function adjustPot(state, pot, targetCents, today) {
   need(pot === 'savings' || pot === 'reserve', 'Unbekannter Topf.');
   need(Number.isSafeInteger(targetCents), 'Bitte gib einen Betrag ein.');
-  const amount = targetCents - pots(state, today)[pot];
+  const now = pots(state, today);
+  if (now.linked) {
+    need(pot === 'reserve', 'Dein Gespartes kommt aus deinem Tagesgeldkonto. Ändere dort den Stand.');
+    need(targetCents >= 0 && targetCents <= now.savings + now.reserve, 'So viel liegt nicht auf deinem Tagesgeldkonto.');
+  }
+  const amount = targetCents - now[pot];
   if (amount !== 0) state.adjust.push({ id: uid(), pot, amount, date: today, note: 'Abgleich' });
   return amount;
 }

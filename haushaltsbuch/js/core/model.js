@@ -22,7 +22,9 @@ export const DEFAULT_CATEGORIES = Object.freeze([
 ]);
 
 export const TX_TYPES = ['expense', 'income', 'transfer', 'settlement'];
-export const ACCOUNT_TYPES = ['giro', 'spar', 'bar', 'kredit'];
+export const ACCOUNT_TYPES = ['giro', 'spar', 'depot', 'bar', 'kredit'];
+/** Konten fürs Zurücklegen: ihr Geld zählt nicht zum Ausgeben. */
+export const SAVING_TYPES = ['spar', 'depot'];
 export const INTERVALS = [1, 2, 3, 6, 12];
 
 export function uid() {
@@ -43,6 +45,8 @@ const defaultSettings = () => ({
   lastBackup: null,
   essentialsMonths: 3,
   onboarded: false,
+  closedMonth: null, // letzter Monat, dessen Abschluss erledigt ist
+  savingsDone: null, // Monat, dessen Sparrate schon vor dem Eintragen überwiesen war
 });
 
 const cashAccount = () => ({ id: 'bar', name: 'Bargeld', type: 'bar', opening: null, openingDate: null, archived: false });
@@ -115,6 +119,8 @@ export function validateState(input) {
   const s = state.settings;
   if (!(isInt(s.startDay) && s.startDay >= 1 && s.startDay <= 28)) s.startDay = 1;
   if (!(isInt(s.essentialsMonths) && s.essentialsMonths >= 0 && s.essentialsMonths <= 60)) s.essentialsMonths = 3;
+  if (!isMonthKey(s.savingsDone)) s.savingsDone = null;
+  if (!isMonthKey(s.closedMonth)) s.closedMonth = null;
   if (s.lastBackup != null && typeof s.lastBackup !== 'string') s.lastBackup = null;
   if (!isDate(state.createdAt)) state.createdAt = state.tx.map((t) => t?.date).filter(isDate).sort()[0] ?? '2000-01-01';
 

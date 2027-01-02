@@ -3,8 +3,8 @@ import { h } from './dom.js';
 import { app, run } from './ctx.js';
 import { adopt, restoreButton } from './data.js';
 import { openSheet } from './sheet.js';
-import { formSheet, FieldError } from './form.js';
-import { saveRecurring, setBalance, setPlan, materialize } from '../core/actions.js';
+import { formSheet, FieldError, readMoney } from './form.js';
+import { saveRecurring, saveAccount, setBalance, setPlan, setSavingsDone, materialize } from '../core/actions.js';
 import { planFor, accountBalance } from '../core/calc.js';
 import { addDays, periodOf, periodRange } from '../core/dates.js';
 
@@ -29,6 +29,8 @@ export function openSetup() {
   const account = app.state.accounts.find((a) => a.type === 'giro');
   const hasIncome = app.state.recurring.some((r) => r.type === 'income');
   const current = accountBalance(app.state, account, app.today);
+  const spar = app.state.accounts.find((a) => a.type === 'spar' && !a.archived);
+  const saved = spar ? accountBalance(app.state, spar, app.today) : null;
   formSheet({
     title: 'Kurz einrichten',
     intro: 'Alles freiwillig und später änderbar. Du hast schon ein Backup? Dann „Überspringen“ und auf der Startseite „Backup übernehmen“ wählen.',
@@ -41,8 +43,11 @@ export function openSetup() {
       ]),
       { key: 'balance', label: 'Aktueller Kontostand', type: 'money', value: current === null ? null : Math.abs(current) },
       { key: 'negative', type: 'check', label: 'Das Konto ist im Minus', value: (current ?? 0) < 0 },
+      { key: 'tagesgeld', label: 'Tagesgeld (falls vorhanden)', type: 'money', value: saved },
       { key: 'savings', label: 'Sparrate pro Monat', type: 'money' },
-      { key: 'rent', label: 'Miete pro Monat (am 1.)', type: 'money' }
+      { key: 'done', type: 'check', label: 'Sparrate für diesen Monat ist schon überwiesen', show: (v) => readMoney(v.savings) > 0 },
+      { key: 'rent', label: 'Miete pro Monat (am 1.)', type: 'money' },
+      { key: 'rentOpen', type: 'check', label: 'Miete ist noch nicht vom Konto abgebucht', show: (v) => readMoney(v.rent) > 0 }
     ],
     submit: (v) => {
       if (v.salary && !v.payday) throw new FieldError('payday', 'Wann kommt das Gehalt?');
@@ -59,11 +64,18 @@ export function openSetup() {
           categoryId: findCategory(s, type, categoryName), fund: 'month'
         }, today);
         if (v.salary) monthly('income', 'Gehalt', v.salary, v.payday, 'Gehalt');
-        if (v.rent) monthly('expense', 'Miete', v.rent, 1, 'Miete');
+        const rent = v.rent && monthly('expense', 'Miete', v.rent, 1, 'Miete');
         if (v.savings) setPlan(s, key, { ...planFor(s, key), savings: v.savings });
+        if (v.done) setSavingsDone(s, key, true);
         materialize(s, today);
         // Nach materialize: heute Gebuchtes steckt schon im eingegebenen Stand.
-        if (v.balance !== null) setBalance(s, account.id, v.negative ? -v.balance : v.balance, today);
+        // Hat die Bank die gebuchte Miete noch nicht abgezogen, geht sie hier vom Stand ab.
+        const rentDue = v.rentOpen && s.tx.some((t) => t.recurringId === rent.id) ? v.rent : 0;
+        if (v.balance !== null) setBalance(s, account.id, (v.negative ? -v.balance : v.balance) - rentDue, today);
+        if (v.tagesgeld !== null && v.tagesgeld !== saved) {
+          const id = spar?.id || saveAccount(s, { name: 'Tagesgeld', type: 'spar' }).id;
+          setBalance(s, id, v.tagesgeld, today);
+        }
         s.settings.onboarded = true;
       });
     }

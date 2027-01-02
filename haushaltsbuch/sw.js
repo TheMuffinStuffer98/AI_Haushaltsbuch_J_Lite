@@ -1,6 +1,6 @@
 /* Offline-Betrieb. VERSION und APP_FILES schreibt `npm run release` – nicht von Hand ändern. */
-const VERSION = 'cb37a194bcbd';
-const APP_FILES = ["./css/app.css","./icon-180.png","./icon-192.png","./icon-512.png","./index.html","./js/core/actions.js","./js/core/backup.js","./js/core/calc.js","./js/core/dates.js","./js/core/insights.js","./js/core/migrate.js","./js/core/model.js","./js/core/money.js","./js/core/quick.js","./js/main.js","./js/ocr.js","./js/store.js","./js/ui/analysis.js","./js/ui/bookings.js","./js/ui/charts.js","./js/ui/common.js","./js/ui/ctx.js","./js/ui/data.js","./js/ui/dom.js","./js/ui/entry.js","./js/ui/form.js","./js/ui/icons.js","./js/ui/more.js","./js/ui/offline.js","./js/ui/onboarding.js","./js/ui/overview.js","./js/ui/plan.js","./js/ui/recurring.js","./js/ui/sheet.js","./manifest.webmanifest"];
+const VERSION = '18e29bf0f3b2';
+const APP_FILES = ["./css/app.css","./icon-180.png","./icon-192.png","./icon-512.png","./index.html","./js/core/actions.js","./js/core/backup.js","./js/core/calc.js","./js/core/dates.js","./js/core/insights.js","./js/core/migrate.js","./js/core/model.js","./js/core/money.js","./js/core/quick.js","./js/main.js","./js/ocr.js","./js/store.js","./js/ui/analysis.js","./js/ui/bookings.js","./js/ui/charts.js","./js/ui/common.js","./js/ui/ctx.js","./js/ui/data.js","./js/ui/dom.js","./js/ui/entry.js","./js/ui/flow.js","./js/ui/form.js","./js/ui/icons.js","./js/ui/more.js","./js/ui/offline.js","./js/ui/onboarding.js","./js/ui/overview.js","./js/ui/plan.js","./js/ui/recurring.js","./js/ui/sheet.js","./manifest.webmanifest"];
 
 const APP_CACHE = `haushaltsbuch-app-${VERSION}`;
 const OCR_CACHE = 'haushaltsbuch-ocr-tesseract-5.1.1';

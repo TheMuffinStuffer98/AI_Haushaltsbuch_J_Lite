@@ -51,10 +51,15 @@ export function segmented(options, value, onChange, label) {
   return { el, get: () => current, set };
 }
 
-export function selectEl(options, value, props = {}) {
-  const el = h('select', props, options.map(([val, text]) => h('option', { value: val }, text)));
+export function setOptions(el, options, value) {
+  el.replaceChildren(...options.map(([val, text]) => h('option', { value: val }, text)));
   el.value = value ?? '';
   if (el.selectedIndex < 0 && options.length) el.selectedIndex = 0;
+}
+
+export function selectEl(options, value, props = {}) {
+  const el = h('select', props);
+  setOptions(el, options, value);
   return el;
 }
 

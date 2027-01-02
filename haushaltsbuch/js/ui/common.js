@@ -23,6 +23,10 @@ export const personName = (id) => (id === 'me' ? 'Ich' : byId(app.state.people, 
 export const activePeople = () => app.state.people.filter((p) => !p.archived);
 export const activeAccounts = (keep) => app.state.accounts.filter((a) => !a.archived || a.id === keep);
 export const accountOptions = (keep) => activeAccounts(keep).map((a) => [a.id, a.name]);
+/** Zum Bezahlen und Empfangen: ohne Depot, außer es ist schon gewählt. */
+export const payOptions = (keep) => activeAccounts(keep).filter((a) => a.type !== 'depot' || a.id === keep).map((a) => [a.id, a.name]);
+export const firstSaving = (type, not) => activeAccounts().find((a) => a.type === type && a.id !== not) || null;
+export const accountIcon = (type) => ({ bar: '💶', spar: '🐖', depot: '📈', kredit: '💳' }[type] || '🏦');
 export const categoryOptions = (kind, keep) => app.state.categories
   .filter((c) => c.kind === kind && (!c.archived || c.id === keep))
   .map((c) => [c.id, `${c.icon} ${c.name}`]);

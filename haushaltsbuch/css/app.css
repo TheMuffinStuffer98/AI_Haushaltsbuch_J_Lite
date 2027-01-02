@@ -195,6 +195,43 @@ th:first-child, td:first-child { text-align: left; }
 details.more > summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); cursor: pointer; font-weight: 600; }
 details.more > * + * { margin-top: 10px; }
 
+/* Start: Links unter der großen Zahl, Monatsabschluss */
+.hero-links { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; column-gap: 12px; }
+.hero-links > details.more { min-width: 0; }
+.hero-links > details.more[open] { flex-basis: 100%; }
+.flow-link { display: flex; align-items: center; min-height: 44px; margin: 0; padding: 0; }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+
+/* Geldfluss */
+.flow-card { padding-left: 12px; padding-right: 12px; }
+.flow-box { min-width: 0; overflow: hidden; }
+.flow { display: block; max-width: 100%; }
+.flow .k-source { --k: var(--muted); }
+.flow .k-budget { --k: var(--s1); }
+.flow .k-fix { --k: var(--s2); }
+.flow .k-saving { --k: var(--s3); }
+.flow .k-free { --k: var(--muted); }
+.flow .k-gap, .flow .k-missing { --k: var(--danger); }
+.flow .node { fill: var(--k); }
+.flow .band { fill: var(--k); stroke: var(--surface); stroke-width: 1; }
+.flow .band.done { fill-opacity: .85; }
+.flow .band.open { fill-opacity: .28; }
+.flow .band.in { fill-opacity: .28; }
+.flow text { fill: var(--text); pointer-events: none; }
+.flow text.name { font-weight: 600; }
+.flow > text { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.flow .target { cursor: pointer; outline: none; }
+.flow .hit { fill: transparent; }
+.flow .target.sel .hit { fill: var(--raised); }
+.flow .target:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
+.flow-box.picked .target:not(.sel) .band, .flow-box.picked .target:not(.sel) .node { opacity: .35; }
+.flow-detail { min-height: 44px; }
+.flow-strong, .flow-pale { background: var(--muted); }
+.flow-pale { opacity: .35; }
+@media (prefers-reduced-motion: no-preference) {
+  .flow .band, .flow .node { transition: opacity .15s; }
+}
+
 /* Formulare */
 .form, .stack { display: flex; flex-direction: column; gap: 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -269,7 +306,7 @@ dialog.sheet.small { max-width: min(420px, calc(100% - 32px)); margin: auto; bor
 /* Meldungen */
 #toast { position: fixed; left: 0; right: 0; bottom: calc(var(--tabbar) + 8px); z-index: 20; display: flex; justify-content: center; padding: 0 12px; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; max-width: 616px; padding: 8px 8px 8px 16px; border-radius: 16px; background: var(--text); color: var(--bg); }
-.toast .btn { background: var(--bg); color: var(--text); }
+.toast .btn { background: var(--bg); color: var(--text); flex: none; white-space: nowrap; }
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 10px 14px; border-radius: 16px; background: var(--surface); }
 .banner span { flex: 1 1 180px; min-width: 0; }
 .banner.error { border: 2px solid var(--danger); }

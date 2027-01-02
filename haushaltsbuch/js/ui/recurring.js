@@ -2,7 +2,7 @@
 import { app, run } from './ctx.js';
 import { confirmDialog, toast } from './sheet.js';
 import { formSheet, FieldError } from './form.js';
-import { accountOptions, categoryOptions, fundOptions, activeAccounts, intervalLabel, byId, longDate } from './common.js';
+import { accountOptions, payOptions, firstSaving, categoryOptions, fundOptions, activeAccounts, intervalLabel, byId, longDate } from './common.js';
 import { saveRecurring, deleteRecurring, skipNext, materialize } from '../core/actions.js';
 import { addDays } from '../core/dates.js';
 
@@ -23,9 +23,11 @@ export function openRecurring(rec = null, preset = {}) {
     { key: 'interval', label: 'Wie oft', type: 'select', value: String(r.interval || 1), options: [1, 2, 3, 6, 12].map((n) => [String(n), intervalLabel(n)]) },
     { key: 'start', label: 'Erster Termin', type: 'date', value: rec ? r.start : r.start ?? today, hint: 'Ab diesem Tag wird gezählt. Ohne Datum wird nichts automatisch gebucht. Gehalt ab dem 16.? Dann zuerst den Monatsbeginn in den Einstellungen ändern, danach den Zahltag.' },
     { key: 'end', label: 'Letzter Termin (optional)', type: 'date', value: r.end },
-    { key: 'accountId', label: 'Konto', type: 'select', options: accountOptions(r.accountId), value: fallbackAccount },
+    { key: 'accountId', label: 'Konto', type: 'select', options: payOptions(r.type === 'transfer' ? null : r.accountId), value: fallbackAccount,
+      show: isType('expense', 'income') },
+    { key: 'fromId', label: 'Von Konto', type: 'select', options: accountOptions(r.accountId), value: fallbackAccount, show: isType('transfer') },
     { key: 'toAccountId', label: 'Auf Konto', type: 'select', options: accountOptions(r.toAccountId),
-      value: r.toAccountId || activeAccounts().find((a) => a.id !== fallbackAccount)?.id, show: isType('transfer') },
+      value: r.toAccountId || (firstSaving('spar', fallbackAccount) || activeAccounts().find((a) => a.id !== fallbackAccount))?.id, show: isType('transfer') },
     { key: 'expenseCat', label: 'Kategorie', type: 'select', options: categoryOptions('expense', r.categoryId), value: r.categoryId, show: isType('expense') },
     { key: 'incomeCat', label: 'Kategorie', type: 'select', options: categoryOptions('income', r.categoryId), value: r.categoryId, show: isType('income') },
     { key: 'fund', label: 'Aus welchem Topf?', type: 'select', options: fundOptions(r.fund), value: r.fund || 'month', show: isType('expense'),
@@ -71,7 +73,8 @@ export function openRecurring(rec = null, preset = {}) {
     intro: rec?.bookedUntil ? `Zuletzt gebucht bis ${longDate(rec.bookedUntil)}.` : null,
     fields, extra,
     submit: (v) => {
-      if (v.type === 'transfer' && v.accountId === v.toAccountId) throw new FieldError('toAccountId', 'Bitte zwei verschiedene Konten wählen.');
+      const accountId = v.type === 'transfer' ? v.fromId : v.accountId;
+      if (v.type === 'transfer' && accountId === v.toAccountId) throw new FieldError('toAccountId', 'Bitte zwei verschiedene Konten wählen.');
       if (v.end && v.start && v.end < v.start) throw new FieldError('end', 'Liegt vor dem ersten Termin.');
       let nextSplit = null;
       if (v.type === 'expense' && v.partner && byId(state.people, v.partner)) {
@@ -90,7 +93,7 @@ export function openRecurring(rec = null, preset = {}) {
         interval: Number(v.interval),
         start: v.start,
         end: v.end,
-        accountId: v.accountId,
+        accountId,
         toAccountId: v.type === 'transfer' ? v.toAccountId : null,
         categoryId: v.type === 'expense' ? v.expenseCat : v.type === 'income' ? v.incomeCat : null,
         fund: v.type === 'expense' ? v.fund : 'month',

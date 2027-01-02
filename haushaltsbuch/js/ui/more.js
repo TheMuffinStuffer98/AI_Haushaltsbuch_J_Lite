@@ -5,18 +5,20 @@ import * as calc from '../core/calc.js';
 import { confirmDialog, toast } from './sheet.js';
 import { formSheet, FieldError, toggle, selectEl, wrapField } from './form.js';
 import {
-  card, cardHead, row, rows, empty, meter, button, accountOptions, amountClass, percent, longDate, shortDate, stat, activePeople
+  card, cardHead, row, rows, empty, meter, button, accountOptions, payOptions, accountIcon, amountClass, percent, longDate, shortDate, stat, activePeople
 } from './common.js';
 import {
   saveAccount, setBalance, deleteAccount,saveCategory, deleteCategory, saveProject, deleteProject, savePerson, deletePerson, settle
 } from '../core/actions.js';
 import { dataView } from './data.js';
 import { analysis } from './analysis.js';
+import { flowView } from './flow.js';
 import { ocrReady, loadOcr } from './offline.js';
 
-const ACCOUNT_TYPES = [['giro', 'Girokonto'], ['spar', 'Sparkonto'], ['kredit', 'Kreditkarte']];
+const ACCOUNT_TYPES = [['giro', 'Girokonto'], ['spar', 'Tagesgeld / Sparkonto'], ['depot', 'Depot'], ['kredit', 'Kreditkarte']];
 
 export const PAGES = {
+  geldfluss: ['Geldfluss', flowView],
   analyse: ['Analyse', analysis],
   gemeinsam: ['Gemeinsame Kosten', sharedView],
   projekte: ['Projekte', projectsView],
@@ -28,7 +30,7 @@ export const PAGES = {
 
 export function more(sub) {
   if (PAGES[sub]) return PAGES[sub][1]();
-  const icons = { analyse: '📊', gemeinsam: '👥', projekte: '📦', kategorien: '🏷️', einstellungen: '⚙️', daten: '💾' };
+  const icons = { geldfluss: '🌊', analyse: '📊', gemeinsam: '👥', projekte: '📦', kategorien: '🏷️', einstellungen: '⚙️', daten: '💾' };
   return [
     moneyCard(),
     peopleCard(),
@@ -37,14 +39,14 @@ export function more(sub) {
   ];
 }
 
-/* Konten mit Stand, offene Karten, Gespartes und Rücklagen */
+/* Alles Geld nach Alltag, Erspartem und Depot, darunter die Summe */
 function moneyCard() {
   const { state, today } = app;
-  const accounts = state.accounts.filter((a) => !a.archived).map((acc) => {
+  const item = (acc) => {
     if (acc.type === 'kredit') {
       const status = calc.cardStatus(state, acc, today);
       return row({
-        lead: '💳', title: acc.name,
+        lead: accountIcon(acc.type), title: acc.name,
         sub: status.byMonth.length
           ? status.byMonth.map((m) => `${money(m.amount)} am ${shortDate(m.date)}`).join(', ')
           : 'Nichts offen',
@@ -52,22 +54,33 @@ function moneyCard() {
       });
     }
     const balance = calc.accountBalance(state, acc, today);
-    const unknown = balance === null || balance === undefined;
+    const unknown = balance === null;
     const real = unknown ? null : calc.realAvailable(state, acc, today);
     return row({
-      lead: acc.type === 'bar' ? '💶' : acc.type === 'spar' ? '🐖' : '🏦',
+      lead: accountIcon(acc.type),
       title: acc.name,
       sub: unknown ? 'Tippe, um den Stand einzutragen' : null,
       end: unknown ? 'Kein Stand' : money(balance),
-      endSub: !unknown && real !== null && real !== balance ? `${money(real)} nach Karte` : null,
+      endSub: !unknown && real !== balance ? `${money(real)} nach Karte` : null,
       endClass: unknown ? 'muted' : amountClass(balance),
       onClick: () => openAccount(acc)
     });
-  });
+  };
+  const active = state.accounts.filter((a) => !a.archived);
+  const group = (title, list) => (list.length ? [h('h3', { text: title }), rows(list)] : null);
+  const of = (...types) => active.filter((a) => types.includes(a.type)).map(item);
+  // Ohne Tagesgeld-Stand sind Gespartes und Rücklagen nur im Plan geführt: dann auch hier zeigen.
   const pots = calc.pots(state, today);
   const pot = (lead, title, value) => row({ lead, title, end: money(value), endClass: amountClass(value), href: '#/plan/ziele' });
+  const { total } = calc.wealth(state, today);
   return card(cardHead('Dein Geld', 'Konten verwalten', () => { location.hash = '#/mehr/konten'; }),
-    rows([...accounts, pot('🎯', 'Gespart', pots.savings), pot('🛟', 'Rücklagen', pots.reserve)]));
+    group('Alltag', of('giro', 'bar', 'kredit')),
+    group('Erspartes', of('spar')),
+    group('Depot', of('depot')),
+    group('Zurückgelegt', pots.linked ? [] : [pot('🎯', 'Gespart', pots.savings), pot('🛟', 'Rücklagen', pots.reserve)]),
+    h('ul', { class: 'calc' }, h('li', { class: 'total' }, h('span', null, 'Gesamt'), h('b', { class: amountClass(total), text: money(total) }))),
+    active.some((a) => a.type !== 'kredit' && calc.accountBalance(state, a, today) === null)
+      ? h('p', { class: 'hint', text: 'Konten ohne Stand zählen nicht mit.' }) : null);
 }
 
 function peopleCard() {
@@ -98,7 +111,7 @@ function accountsView() {
     const isCard = a.type === 'kredit';
     const value = isCard ? calc.cardStatus(state, a, today).open : calc.accountBalance(state, a, today);
     return row({
-      lead: isCard ? '💳' : a.type === 'bar' ? '💶' : a.type === 'spar' ? '🐖' : '🏦',
+      lead: accountIcon(a.type),
       title: a.name,
       sub: [ACCOUNT_TYPES.find(([t]) => t === a.type)?.[1] || 'Bargeld',a.archived ? 'ausgeblendet' : null].filter(Boolean).join(' · '),
       end: value === null || value === undefined ? 'Kein Stand' : money(value),
@@ -116,21 +129,27 @@ export function openAccount(acc = null) {
   const notCard = (v) => v.type !== 'kredit';
   const locked = acc?.id === 'bar';
   const current = acc ? calc.accountBalance(app.state, acc, app.today) : null;
+  const amount = current === null ? null : Math.abs(current);
+  const isDepot = (v) => v.type === 'depot';
   formSheet({
     title: acc ? 'Konto bearbeiten' : 'Neues Konto',
     fields: [
       { key: 'name', label: 'Name', type: 'text', value: acc?.name, required: true, maxlength: 40 },
       { key: 'type', label: 'Art', type: 'select', value: acc?.type || 'giro', options: locked ? [['bar', 'Bargeld']] : ACCOUNT_TYPES },
-      { key: 'balance', label: 'Aktueller Kontostand', type: 'money', value: current === null ? null : Math.abs(current),
-        show: notCard, hint: 'Was heute wirklich da ist. Leer lassen, wenn du keinen Stand führen willst.' },
-      { key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: (current ?? 0) < 0, show: notCard },
+      { key: 'balance', label: 'Aktueller Kontostand', type: 'money', value: amount,
+        show: (v) => notCard(v) && !isDepot(v), hint: 'Was heute wirklich da ist. Leer lassen, wenn du keinen Stand führen willst.' },
+      { key: 'worth', label: 'Aktueller Depotwert', type: 'money', value: amount,
+        show: isDepot, hint: 'Trag den Wert ab und zu nach. Kursänderungen kennt die App nicht.' },
+      // Erspartes ist nie im Minus. Nur ein schon vorhandenes Minus bleibt sichtbar.
+      { key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: (current ?? 0) < 0,
+        show: (v) => v.type === 'giro' || v.type === 'bar' || (notCard(v) && current < 0) },
       { key: 'cut', label: 'Abrechnung ab Tag', type: 'int', range: [1, 31], value: String(acc?.cut ?? 1), show: isCard,
         hint: 'Umsätze ab diesem Tag zählen zum nächsten Monat.' },
       { key: 'offset', label: 'Abbuchung', type: 'select', value: String(acc?.offset ?? 1), show: isCard,
         options: [['0', 'im selben Monat'], ['1', 'im Folgemonat'], ['2', 'zwei Monate später'], ['3', 'drei Monate später']] },
       { key: 'debitDay', label: 'Abbuchungstag', type: 'int', range: [1, 28], value: String(acc?.debitDay ?? 28), show: isCard },
       { key: 'debitAccount', label: 'Abgebucht von', type: 'select', show: isCard,
-        options: accountOptions(acc?.debitAccount).filter(([id]) => app.state.accounts.find((a) => a.id === id)?.type !== 'kredit'),
+        options: payOptions(acc?.debitAccount).filter(([id]) => app.state.accounts.find((a) => a.id === id)?.type !== 'kredit'),
         value: acc?.debitAccount || giro?.id },
       ...(acc && !locked ? [{ key: 'archived', type: 'check', label: 'Ausblenden', value: acc.archived }] : [])
     ],
@@ -140,7 +159,8 @@ export function openAccount(acc = null) {
       if (v.type === 'kredit') {
         Object.assign(data, { opening: null, openingDate: null, cut: v.cut || 1, offset: Number(v.offset), debitDay: v.debitDay || 28, debitAccount: v.debitAccount });
       }
-      const target = v.type === 'kredit' || v.balance === null ? null : v.negative ? -v.balance : v.balance;
+      const entered = (v.type === 'depot' ? v.worth : v.balance) ?? null;
+      const target = v.type === 'kredit' || entered === null ? null : v.negative ? -entered : entered;
       if (v.type !== 'kredit' && target === null) Object.assign(data, { opening: null, openingDate: null });
       run((s) => {
         const saved = saveAccount(s, data);
@@ -195,7 +215,7 @@ export function openSettle(person) {
       { key: 'direction', type: 'seg', label: 'Richtung', value: bal < 0 ? 'out' : 'in', options: [['in', 'Ich bekomme Geld'], ['out', 'Ich zahle']] },
       { key: 'amount', label: 'Betrag in Euro', type: 'money', value: Math.abs(bal) || null, required: true, positive: true },
       { key: 'date', label: 'Datum', type: 'date', value: app.today, required: true },
-      { key: 'accountId', label: 'Konto', type: 'select', options: accountOptions(), value: app.state.settings.defaultAccount }
+      { key: 'accountId', label: 'Konto', type: 'select', options: payOptions(), value: app.state.settings.defaultAccount }
     ],
     saveLabel: 'Ausgleichen',
     submit: (v) => {
@@ -294,14 +314,14 @@ function settingsView() {
     return wrapField(label, el, { id }).el;
   };
   const days = Array.from({ length: 28 }, (_, i) => [i + 1, `am ${i + 1}.`]);
-  const payAccounts = accountOptions(s.defaultAccount);
+  const payAccounts = payOptions(s.defaultAccount);
   return [
     card('Budgetmonat',
       select('Der Monat beginnt', 'startDay', days, Number),
       h('p', { class: 'hint', text: 'Stell hier deinen Gehaltstag ein. Ab dem 16. zählt der Zeitraum zum Folgemonat. Ändert sich dein Zahltag und liegt er ab dem 16., ändere zuerst den Monatsbeginn und dann den Zahltag beim Gehalt.' })),
     card('Erfassen',
       select('Standardkonto', 'defaultAccount', payAccounts),
-      select('Bargeld abheben von', 'withdrawAccount', accountOptions(s.withdrawAccount).filter(([id]) => id !== 'bar')),
+      select('Bargeld abheben von', 'withdrawAccount', payOptions(s.withdrawAccount).filter(([id]) => id !== 'bar')),
       toggle('Spracheingabe', s.voice, (on) => set({ voice: on })).el,
       h('p', { class: 'hint', text: window.webkitSpeechRecognition ? 'Safari kann den Ton zur Erkennung an Apple senden.' : 'Dieser Browser unterstützt keine Spracheingabe.' })),
     offlineCard(),

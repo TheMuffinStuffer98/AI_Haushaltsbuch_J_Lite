@@ -9,7 +9,7 @@ export const app = {
   saveError: null,
   render: () => {},
   // Merker der Ansichten (bleiben beim Neuzeichnen erhalten)
-  view: { bookingsMonth: null, planMonth: null, query: '', filter: 'all', trendMonths: 6 }
+  view: { bookingsMonth: null, planMonth: null, flowMonth: null, flowPick: null, close: null, query: '', filter: 'all', trendMonths: 6 }
 };
 
 export const currentPeriod = () => periodOf(app.today, app.state.settings.startDay);

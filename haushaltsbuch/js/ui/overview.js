@@ -1,11 +1,16 @@
 // Start: eine Frage, was kann ich noch ausgeben? Höchstens vier Blöcke.
-import { h } from './dom.js';
+import { h, nextId } from './dom.js';
 import { icon } from './icons.js';
-import { app, money, maskText, currentPeriod } from './ctx.js';
+import { app, run, money, maskText, currentPeriod } from './ctx.js';
 import * as calc from '../core/calc.js';
 import { insights } from '../core/insights.js';
-import { addDays, diffDays } from '../core/dates.js';
-import { card, cardHead, row, rows, meter, shortDate, category, button, byId, percent } from './common.js';
+import { addDays, diffDays, periodLabel } from '../core/dates.js';
+import { card, cardHead, row, rows, meter, shortDate, category, button, byId, percent, firstSaving, activeAccounts } from './common.js';
+import { toInput } from '../core/money.js';
+import { toast } from './sheet.js';
+import { openAccount } from './more.js';
+import { setSavingsDone, closeMonth } from '../core/actions.js';
+import { selectEl, readMoney } from './form.js';
 import { openEntry } from './entry.js';
 import { openRecurring } from './recurring.js';
 import { openSetup, openMove } from './onboarding.js';
@@ -16,9 +21,11 @@ export function overview() {
   const { state, today } = app;
   const env = calc.envelopes(state, currentPeriod(), today);
   const fresh = !state.tx.length && !state.recurring.length;
+  const closing = calc.monthClose(state, today);
   return [
     fresh ? startCard() : null,
-    heroCard(env),
+    heroCard(env, closing),
+    closing ? closeCard(closing) : null,
     fresh && !env.rows.length ? null : budgetCard(env),
     dueCard(),
     insightCard()
@@ -33,7 +40,7 @@ function startCard() {
       button('Backup übernehmen', openMove)));
 }
 
-function heroCard(env) {
+function heroCard(env, closing) {
   const { month, free, inBudgets, buffer } = env;
   const until = shortDate(month.to);
   return h('section', { class: 'card hero' },
@@ -49,10 +56,120 @@ function heroCard(env) {
     buffer < 0 && env.budgetTotal > 0
       ? h('p', { class: 'small neg' }, `Deine Budgets sind um ${money(-buffer)} zu hoch. `, h('a', { class: 'inline-link', href: '#/plan/budget' }, 'Zum Plan'))
       : null,
-    month.income > 0 ? null : h('div', { class: 'stack' },
+    closing ? null : savingsTodo(month), // beim Monatsabschluss geht es schon ums Sparen
+    balanceHint(month),
+    month.ledger || month.income > 0 ? null : h('div', { class: 'stack' },
       h('p', { class: 'small', text: 'Ohne Einnahmen stimmt die Zahl noch nicht. Trag dein Gehalt ein.' }),
       app.state.tx.length || app.state.recurring.length ? button('Gehalt eintragen', openSetup) : null),
-    breakdown(env));
+    h('div', { class: 'hero-links' },
+      breakdown(env),
+      h('a', { class: 'inline-link flow-link', href: '#/mehr/geldfluss', onClick: () => { app.view.flowMonth = null; app.view.flowPick = null; } }, 'Geldfluss ansehen')));
+}
+
+const monthName = (key) => periodLabel(key).split(' ')[0];
+
+/* Monatsabschluss: den Rest des Vormonats aufs Tagesgeld oder ins Depot legen. */
+function closeCard(close) {
+  const { state, today, view } = app;
+  // Auswahl übersteht das Neuzeichnen (z. B. Beträge verbergen)
+  if (view.close?.key !== close.key) view.close = { key: close.key, amount: close.suggested, other: false, text: '', to: close.to };
+  const pick = view.close;
+  const targets = activeAccounts().filter((a) => a.type === 'spar' || a.type === 'depot');
+  if (!targets.some((a) => a.id === pick.to)) pick.to = close.to;
+  const current = monthName(currentPeriod());
+
+  const question = h('p', {});
+  const info = h('div', { class: 'stack close-info', 'aria-live': 'polite' });
+  const inputId = nextId();
+  const input = h('input', { id: inputId, type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', value: pick.text,
+    onInput: () => { pick.text = input.value; update(); } });
+  const field = h('div', { class: 'field' }, h('label', { for: inputId }, 'Betrag'), input);
+  const amountNow = () => {
+    if (!pick.other) return pick.amount;
+    const cents = readMoney(pick.text);
+    return cents > 0 ? cents : null;
+  };
+
+  const chip = (label, onClick) => h('button', { type: 'button', class: 'chip', onClick }, label);
+  const options = close.options.map((amount) => chip(money(amount, { round: amount % 100 === 0 }), () => {
+    pick.amount = amount; pick.other = false; update();
+  }));
+  const other = chip('Anderer Betrag', () => {
+    if (!pick.other && !pick.text && !state.settings.hideAmounts) { pick.text = toInput(pick.amount); input.value = pick.text; }
+    pick.other = true; update(); input.focus();
+  });
+  const book = button('Umbuchung eintragen', () => finish(amountNow()), 'primary');
+
+  function finish(amount) {
+    if (amount === null) return;
+    try {
+      const undo = run((s) => closeMonth(s, close.key, { amount, from: close.from, to: pick.to }, today));
+      view.close = null;
+      toast(amount ? 'Umbuchung eingetragen.' : 'Für diesen Monat abgehakt.', { action: 'Rückgängig', onAction: () => run(() => undo()) });
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function update() {
+    const amount = amountNow();
+    options.forEach((b, i) => b.setAttribute('aria-pressed', String(!pick.other && close.options[i] === pick.amount)));
+    other.setAttribute('aria-pressed', String(pick.other));
+    field.hidden = !pick.other;
+    question.textContent = targets.find((a) => a.id === pick.to)?.type === 'depot' ? 'Ins Depot legen?' : 'Aufs Tagesgeld legen?';
+    book.disabled = amount === null;
+    if (amount === null) {
+      info.replaceChildren(h('p', { class: 'small muted', text: 'Gib einen Betrag ein.' }));
+      return;
+    }
+    const after = calc.afterMove(state, { amount, from: close.from, to: pick.to }, today);
+    const extra = amount > close.rest ? `${money(amount - close.rest)} davon kommen aus dem ${current}. ` : '';
+    const left = after.free < 0 ? `Danach fehlen dir ${money(-after.free)}.` : `Danach bleiben dir ${money(after.free)} zum Ausgeben.`;
+    const warn = after.balance < 0 ? 'Dein Girokonto wäre dann im Minus.'
+      : after.buffer < 0 ? `Dann fehlen ${money(-after.buffer)} für deine Budgets.` : null;
+    info.replaceChildren(h('p', { text: extra + left }), warn ? h('p', { class: 'neg', text: warn }) : '');
+  }
+
+  const targetId = nextId();
+  const select = targets.length > 1
+    ? selectEl(targets.map((a) => [a.id, a.name]), pick.to, { id: targetId, onChange: () => { pick.to = select.value; update(); } })
+    : null;
+  update();
+
+  return card(`${monthName(close.key)} ist geschafft`,
+    h('p', { class: 'mid', text: `${money(close.rest, { round: close.rest % 100 === 0 })} übrig` }),
+    question,
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'Betrag wählen' }, options, other),
+    field,
+    select ? h('div', { class: 'field' }, h('label', { for: targetId }, 'Konto'), select) : null,
+    info,
+    close.incomePending > 0 ? h('p', { class: 'small warn-text', text: 'Dein Lohn ist noch nicht da. Warte am besten so lange.' }) : null,
+    h('div', { class: 'btnrow' }, book, button('Diesmal nicht', () => finish(0))),
+    h('p', { class: 'hint', text: 'Die Überweisung selbst machst du bei deiner Bank.' }));
+}
+
+/** Sparrate, die noch aufs Tagesgeld muss und für die kein Dauerauftrag ansteht. */
+function savingsTodo({ key, ledger }) {
+  if (!ledger?.hasSavingAccount || ledger.heldOpen <= 0) return null;
+  const giros = activeAccounts().filter((a) => a.type === 'giro');
+  const from = giros.find((a) => a.id === app.state.settings.defaultAccount) || giros[0];
+  const to = firstSaving('spar') || firstSaving('depot');
+  const move = () => openEntry(null, { type: 'transfer', amount: ledger.heldOpen, accountId: from.id, toAccountId: to.id });
+  const done = () => {
+    run((s) => setSavingsDone(s, key, true));
+    toast('Als erledigt vermerkt.', { action: 'Rückgängig', onAction: () => run((s) => setSavingsDone(s, key, false)) });
+  };
+  return h('div', { class: 'stack' },
+    h('p', { text: `Noch ${money(ledger.heldOpen)} ${to.type === 'depot' ? 'ins Depot' : 'aufs Tagesgeld'}` }),
+    h('div', { class: 'btnrow' }, button('Umbuchen', move, 'primary'), button('Schon erledigt', done)));
+}
+
+function balanceHint({ ledger }) {
+  const giro = ledger ? null : activeAccounts().find((a) => a.type === 'giro' && a.opening === null);
+  if (!giro) return null;
+  return h('div', { class: 'stack' },
+    h('p', { class: 'small', text: 'Trag deinen Kontostand ein, dann rechne ich mit deinem echten Geld.' }),
+    button('Kontostand eintragen', () => openAccount(giro)));
 }
 
 function usageBar({ month, usedRatio }) {
@@ -69,15 +186,30 @@ function usageBar({ month, usedRatio }) {
 function breakdown({ month, free, fixed }) {
   const line = (label, cents, cls) => h('li', { class: cls }, h('span', null, label), h('b', { text: money(cents) }));
   const forecast = month.forecastFree;
+  const { ledger } = month;
+  // Zeile mit Vorzeichen; Nullzeilen fallen weg.
+  const term = (label, cents) => (cents ? line(`${cents < 0 ? '−' : '+'} ${label}`, Math.abs(cents)) : null);
   return h('details', { class: 'more' },
     h('summary', null, 'So setzt sich das zusammen'),
     h('ul', { class: 'calc' },
-      line('Einnahmen', month.income),
-      line('− Sparen und Rücklagen', month.savings + month.reserve),
-      line('− Fixkosten', fixed),
-      line('− Schon ausgegeben', month.spentVariable),
+      ledger ? [
+        ledger.cash ? line('Auf Girokonto und Bargeld', ledger.cash) : null,
+        term('Einnahmen, die noch kommen', ledger.income),
+        term('Vom Tagesgeld, geplant', ledger.pendingOut),
+        term('Schon eingetragen, später im Monat', ledger.planned),
+        term('Kreditkarte, noch nicht abgebucht', -ledger.cards),
+        term('Fixkosten, noch fällig', -ledger.due),
+        term(ledger.hasSavingAccount ? 'Sparrate, noch nicht umgebucht' : 'Zurückgelegt, liegt auf dem Girokonto', -ledger.held),
+        term('Aus Erspartem bezahlt, noch nicht zurückgeholt', ledger.refund),
+        term('Gemeinsame Kosten, noch offen', ledger.shared)
+      ] : [
+        line('Einnahmen', month.income),
+        line('− Sparen und Rücklagen', month.savings + month.reserve),
+        line('− Fixkosten', fixed),
+        line('− Schon ausgegeben', month.spentVariable)
+      ],
       line('= Noch zum Ausgeben', free, 'total')),
-    h('p', { class: 'small muted', text: 'Fixkosten zählen mit, auch wenn sie erst noch abgebucht werden.' }),
+    ledger ? null : h('p', { class: 'small muted', text: 'Fixkosten zählen mit, auch wenn sie erst noch abgebucht werden.' }),
     forecast === null || forecast === undefined ? null
       : h('p', { class: 'small muted', text: `Wenn du so weitermachst, ${forecast < 0 ? `fehlen am Ende ${money(-forecast)}` : `bleiben am Ende ${money(forecast)}`}.` }));
 }
