@@ -4,7 +4,10 @@ import { confirmDialog, toast } from './sheet.js';
 import { formSheet, FieldError } from './form.js';
 import { accountOptions, payOptions, firstSaving, categoryOptions, fundOptions, activeAccounts, intervalLabel, byId, longDate } from './common.js';
 import { saveRecurring, deleteRecurring, skipNext, materialize } from '../core/actions.js';
-import { addDays } from '../core/dates.js';
+import { addDays, START_LAST_WORKDAY } from '../core/dates.js';
+
+export const RULE_LABEL = { lastWorkday: 'Letzter Werktag', firstWorkday: 'Erster Werktag', lastDay: 'Letzter Tag' };
+const monthEnd = (rule) => rule === 'lastWorkday' || rule === 'lastDay';
 
 export function openRecurring(rec = null, preset = {}) {
   const { state, today } = app;
@@ -21,7 +24,10 @@ export function openRecurring(rec = null, preset = {}) {
     { key: 'amount', label: 'Betrag in Euro', type: 'money', value: r.amount, required: true, positive: true,
       hint: rec ? 'Ein neuer Betrag gilt nur für künftige Buchungen.' : null },
     { key: 'interval', label: 'Wie oft', type: 'select', value: String(r.interval || 1), options: [1, 2, 3, 6, 12].map((n) => [String(n), intervalLabel(n)]) },
-    { key: 'start', label: 'Erster Termin', type: 'date', value: rec ? r.start : r.start ?? today, hint: 'Ab diesem Tag wird gezählt. Ohne Datum wird nichts automatisch gebucht. Gehalt ab dem 16.? Dann zuerst den Monatsbeginn in den Einstellungen ändern, danach den Zahltag.' },
+    { key: 'rule', label: 'Tag im Monat', type: 'select', value: r.rule || '', options: [['', 'Immer am selben Tag'], ...Object.entries(RULE_LABEL).map(([id, text]) => [id, text])] },
+    { key: 'opensMonth', type: 'check', label: 'Zählt als Geld für den nächsten Monat', value: !rec?.rule || state.settings.startDay === START_LAST_WORKDAY,
+      show: (v) => v.type === 'income' && monthEnd(v.rule), hint: 'Der Budgetmonat beginnt dann mit dem letzten Werktag des Vormonats.' },
+    { key: 'start', label: 'Ab wann', type: 'date', value: rec ? r.start : r.start ?? today, hint: 'Erster Termin. Ohne Datum wird nichts automatisch gebucht.' },
     { key: 'end', label: 'Letzter Termin (optional)', type: 'date', value: r.end },
     { key: 'accountId', label: 'Konto', type: 'select', options: payOptions(r.type === 'transfer' ? null : r.accountId), value: fallbackAccount,
       show: isType('expense', 'income') },
@@ -32,7 +38,7 @@ export function openRecurring(rec = null, preset = {}) {
     { key: 'incomeCat', label: 'Kategorie', type: 'select', options: categoryOptions('income', r.categoryId), value: r.categoryId, show: isType('income') },
     { key: 'fund', label: 'Aus welchem Topf?', type: 'select', options: fundOptions(r.fund), value: r.fund || 'month', show: isType('expense'),
       hint: 'Aus Rücklagen heißt: zählt nicht gegen das Monatsbudget.' },
-    { key: 'cancelBy', label: 'Kündigen bis (optional)', type: 'date', value: r.cancelBy, show: isType('expense'), hint: 'Ich erinnere dich 30 Tage vorher.' },
+    { key: 'cancelBy', label: 'Kündigen bis (optional)', type: 'date', value: r.cancelBy, show: isType('expense'), hint: 'Erinnerung 30 Tage vorher.' },
     ...(people.length ? [
       { key: 'partner', label: 'Teilen mit', type: 'select', value: partner, options: [['', 'Nicht teilen'], ...people.map((p) => [p.id, p.name])], show: isType('expense') },
       { key: 'myPct', label: 'Mein Anteil in Prozent', type: 'int', range: [0, 100],
@@ -91,6 +97,7 @@ export function openRecurring(rec = null, preset = {}) {
         name: v.name,
         amount: v.amount,
         interval: Number(v.interval),
+        rule: v.rule || null,
         start: v.start,
         end: v.end,
         accountId,
@@ -103,7 +110,12 @@ export function openRecurring(rec = null, preset = {}) {
         paused: v.paused
       };
       if (!rec) data.bookedUntil = v.backfill ? null : addDays(today, -1);
-      run((s) => { saveRecurring(s, data, app.today); materialize(s, app.today); });
+      const opens = v.type === 'income' && monthEnd(v.rule) ? v.opensMonth : null;
+      run((s) => {
+        // Zuerst der Monatsbeginn, damit der laufende Monat nicht doppelt gebucht wird
+        if (opens) s.settings.startDay = START_LAST_WORKDAY;
+        else if (opens === false && s.settings.startDay === START_LAST_WORKDAY) s.settings.startDay = 1;
+        saveRecurring(s, data, app.today); materialize(s, app.today); });
     }
   });
 }

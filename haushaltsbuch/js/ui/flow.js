@@ -74,10 +74,10 @@ function valueLines(parts, max, fontSize, cls) {
 /** Was unter dem Namen eines Ziels steht, als Teile für den Umbruch. */
 export function useParts(u, format = short) {
   if (u.kind === 'budget' && u.budget > 0) {
-    return u.over ? [format(u.amount - u.budget), 'drüber'] : [format(u.done), `von ${format(u.budget)}`];
+    return u.over ? [format(u.amount - u.budget), 'über Budget'] : [format(u.done), `von ${format(u.budget)}`];
   }
   if (u.kind === 'free' || u.kind === 'gap' || u.done >= u.amount) return [format(u.amount)];
-  if (u.done === 0) return ['noch', format(u.amount)];
+  if (u.done === 0) return [format(u.amount), 'geplant'];
   return [format(u.done), `von ${format(u.amount)}`];
 }
 
@@ -203,8 +203,8 @@ export function flowView() {
   const flow = calc.moneyFlow(state, key, today);
   const stepper = monthStepper(key, (next) => { view.flowMonth = next; view.flowPick = null; app.render(); });
   if (!flow.total) {
-    return [stepper, empty('Noch nichts zu sehen',
-      'Sobald für diesen Monat Einnahmen, Budgets oder Ausgaben da sind, siehst du hier, wohin dein Geld geht.',
+    return [stepper, empty('Keine Daten für diesen Monat',
+      'Die Übersicht erscheint, sobald Einnahmen, Budgets oder Ausgaben für diesen Monat eingetragen sind.',
       'Zum Plan', () => { location.hash = '#/plan/budget'; })];
   }
   return [stepper, chartCard(flow, key)];
@@ -214,14 +214,14 @@ const words = (u) => useParts(u).join(' ');
 
 function detailText(u, past) {
   if (u.kind === 'free') return `${u.label}: ${money(u.amount)}`;
-  if (u.kind === 'gap') return `${u.label}: ${money(u.amount)}. So viel war das Konto schon im Minus.`;
+  if (u.kind === 'gap') return `${u.label}: ${money(u.amount)}. Der Monat begann mit einem Minus auf dem Konto.`;
   const doneWord = u.kind === 'saving' ? 'zurückgelegt' : 'ausgegeben';
   const open = u.amount - u.done;
   const parts = [`${money(u.done)} ${doneWord}`];
   if (!past && open > 0) parts.push(`${money(open)} noch geplant`);
   const budget = u.budget > 0 ? ` Budget: ${money(u.budget)}.` : '';
-  const over = u.over ? ` ${money(u.amount - u.budget)} drüber.` : '';
-  const inside = u.items ? ` Enthalten: ${u.items.map((i) => (i.over ? `${i.label} (drüber)` : i.label)).join(', ')}.` : '';
+  const over = u.over ? ` ${money(u.amount - u.budget)} über Budget.` : '';
+  const inside = u.items ? ` Enthalten: ${u.items.map((i) => (i.over ? `${i.label} (über Budget)` : i.label)).join(', ')}.` : '';
   return `${u.label}: ${parts.join(', ')}.${budget}${over}${inside}`;
 }
 
@@ -243,7 +243,7 @@ function chartCard(flow, key) {
     detail.replaceChildren(...(u ? [
       h('p', { text: detailText(u, flow.past) }),
       canAdd ? button('Ausgabe eintragen', () => openEntry(null, { categoryId: u.id }), 'link') : ''
-    ] : [h('p', { class: 'muted', text: 'Tippe rechts auf ein Ziel für mehr.' })]));
+    ] : [h('p', { class: 'muted', text: 'Posten antippen für Details.' })]));
   }
 
   function draw(width) {
@@ -303,8 +303,8 @@ function chartCard(flow, key) {
 
   const node = card(h('h2', { class: 'sr', text: 'Woher und wohin' }),
     h('ul', { class: 'legend' },
-      h('li', null, h('span', { class: 'sw flow-strong', 'aria-hidden': 'true' }), 'kräftig: schon erledigt'),
-      flow.past ? null : h('li', null, h('span', { class: 'sw flow-pale', 'aria-hidden': 'true' }), 'blass: noch geplant')),
+      h('li', null, h('span', { class: 'sw flow-strong', 'aria-hidden': 'true' }), flow.past ? 'Ausgegeben' : 'Bereits gebucht'),
+      flow.past ? null : h('li', null, h('span', { class: 'sw flow-pale', 'aria-hidden': 'true' }), 'Geplant')),
     box,
     detail,
     h('details', { class: 'more' }, h('summary', null, 'Als Tabelle'),

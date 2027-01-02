@@ -46,7 +46,7 @@ export function bookings() {
       const total = hits.filter((t) => t.date === date).reduce((s, t) => s + daySign(t), 0);
       list.append(h('section', { class: 'card' },
         h('div', { class: 'pair' }, h('h3', { text: dayLabel(date) }), total ? h('h3', { text: signed(total) }) : null),
-        rows(items.map(txRow))));
+        rows(items.map((t) => txRow(t)))));
     }
     if (hits.length > limit) {
       list.append(h('button', { type: 'button', class: 'btn block', onClick: () => { limit += PAGE; draw(); } }, `Weitere anzeigen (${hits.length - limit})`));
@@ -93,8 +93,8 @@ function haystack(t) {
     .join(' ').toLocaleLowerCase('de');
 }
 
-export function txRow(t) {
-  const onClick = () => openEntry(t);
+export function txRow(t, before = null) {
+  const onClick = () => { before?.(); openEntry(t); };
   if (t.type === 'transfer') {
     return row({ lead: '↔️', title: `${accountName(t.accountId)} → ${accountName(t.toAccountId)}`, sub: ['Umbuchung', t.note].filter(Boolean).join(' · '), end: money(t.amount), onClick });
   }

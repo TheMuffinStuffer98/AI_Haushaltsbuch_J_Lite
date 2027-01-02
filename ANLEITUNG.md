@@ -20,8 +20,8 @@ Neue Adresse heißt neue App mit leerem Speicher. Deine alten Buchungen kommen �
 Einmal kurz mit Internet offen lassen: Die Bonerkennung lädt sich im Hintergrund (rund 6 MB). Danach geht alles offline.
 
 ## Erste Schritte
-1. **Mehr → Einstellungen → Budgetmonat**: Gehaltstag einstellen.
-2. **Plan → Fixkosten & Abos → Gehalt**: Termin auf den echten Zahltag setzen (erst nach Schritt 1).
+1. **Plan → Fixkosten & Abos → Gehalt**: Zahltag festlegen. Kommt es am Monatsende, bei **Tag im Monat** „Letzter Werktag“ wählen.
+2. **Plan → Fixkosten & Abos**: Miete, Abos und andere feste Zahlungen eintragen. Sie zählen zu den Fixkosten, nicht zu den Budgets.
 3. **Mehr → Konten verwalten**: aktuellen Kontostand eintragen, Tagesgeldkonten, Depots und Karten anlegen. Geld aufs Tagesgeld immer als **Umbuchung** eintragen, nicht als Ausgabe.
 4. **Plan → Budget**: Beträge für Lebensmittel, Freizeit usw. festlegen. Dieses Geld ist dann reserviert, jede Ausgabe geht aus dem passenden Budget.
 5. **Mehr → Gemeinsame Kosten**: Person anlegen und Aufteilung festlegen.
@@ -30,7 +30,13 @@ Einmal kurz mit Internet offen lassen: Die Bonerkennung lädt sich im Hintergrun
 
 **Monatswechsel:** Ist vom Vormonat etwas übrig, zeigt **Start** eine Karte. Betrag antippen, **Umbuchung eintragen**, dann bei deiner Bank überweisen.
 
-**Geldfluss:** **Start → Geldfluss ansehen** zeigt, woher dein Geld kommt und wohin es geht. Blass ist geplant, kräftig ist schon erledigt.
+**Geldfluss:** **Start → Geldfluss ansehen** zeigt, woher dein Geld kommt und wohin es geht. Blass ist geplant, kräftig ist schon gebucht.
+
+**Diktieren:** Auf **+** tippen, ins Feld **Diktieren oder tippen**, dann das Mikrofon der iPhone-Tastatur. Beispiel: „Gestern bei Rewe 23 Euro 50“.
+
+**Kassenbon:** Auf **+** und die Kamera tippen. Betrag, Händler und Datum werden auf dem Gerät ausgelesen, danach kurz prüfen.
+
+**Ausgaben ansehen:** Alle unter **Buchungen**, die letzten auf **Start**, pro Budget durch Antippen des Budgets.
 
 ## Backup
 Einmal im Monat ein Backup in „Dateien“ oder iCloud Drive legen. Die App erinnert daran. Backups gehören **nie** in das öffentliche Repository.

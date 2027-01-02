@@ -1,4 +1,4 @@
-import { isDate, isMonthKey } from './dates.js';
+import { DAY_RULES, START_LAST_WORKDAY, isDate, isMonthKey } from './dates.js';
 
 const cat = (id, name, icon, group) => Object.freeze({ id, name, icon, kind: 'expense', group, archived: false });
 const incomeCat = (id, name, icon) => Object.freeze({ id, name, icon, kind: 'income', archived: false });
@@ -117,7 +117,7 @@ export function validateState(input) {
   need(state.settings == null || isObject(state.settings), 'Einstellungen');
   state.settings = { ...defaultSettings(), ...state.settings };
   const s = state.settings;
-  if (!(isInt(s.startDay) && s.startDay >= 1 && s.startDay <= 28)) s.startDay = 1;
+  if (s.startDay !== START_LAST_WORKDAY && !(isInt(s.startDay) && s.startDay >= 1 && s.startDay <= 28)) s.startDay = 1;
   if (!(isInt(s.essentialsMonths) && s.essentialsMonths >= 0 && s.essentialsMonths <= 60)) s.essentialsMonths = 3;
   if (!isMonthKey(s.savingsDone)) s.savingsDone = null;
   if (!isMonthKey(s.closedMonth)) s.closedMonth = null;
@@ -258,6 +258,7 @@ export function validateState(input) {
     need(['expense', 'income', 'transfer'].includes(r.type), 'Art der Vorlage');
     need(isInt(r.amount) && r.amount > 0, 'Betrag der Vorlage');
     need(INTERVALS.includes(r.interval), 'Intervall');
+    r.rule = DAY_RULES.includes(r.rule) ? r.rule : null;
     r.name = String(r.name ?? '');
     r.note = String(r.note ?? '');
     r.paused = !!r.paused;

@@ -2,6 +2,7 @@
 import { h } from './dom.js';
 import { app, money, run } from './ctx.js';
 import * as calc from '../core/calc.js';
+import { START_LAST_WORKDAY } from '../core/dates.js';
 import { confirmDialog, toast } from './sheet.js';
 import { formSheet, FieldError, toggle, selectEl, wrapField } from './form.js';
 import {
@@ -139,7 +140,7 @@ export function openAccount(acc = null) {
       { key: 'balance', label: 'Aktueller Kontostand', type: 'money', value: amount,
         show: (v) => notCard(v) && !isDepot(v), hint: 'Was heute wirklich da ist. Leer lassen, wenn du keinen Stand führen willst.' },
       { key: 'worth', label: 'Aktueller Depotwert', type: 'money', value: amount,
-        show: isDepot, hint: 'Trag den Wert ab und zu nach. Kursänderungen kennt die App nicht.' },
+        show: isDepot, hint: 'Kursänderungen werden nicht automatisch übernommen. Den Wert gelegentlich aktualisieren.' },
       // Erspartes ist nie im Minus. Nur ein schon vorhandenes Minus bleibt sichtbar.
       { key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: (current ?? 0) < 0,
         show: (v) => v.type === 'giro' || v.type === 'bar' || (notCard(v) && current < 0) },
@@ -176,7 +177,7 @@ function sharedView() {
   const { state } = app;
   const people = activePeople();
   if (!people.length) {
-    return [empty('Noch keine Person', 'Leg an, mit wem du Kosten teilst. Beim Erfassen kannst du dann „Gemeinsam bezahlt“ wählen. Nur du siehst das.', 'Person anlegen', () => openPerson())];
+    return [empty('Noch keine Person', 'Nach dem Anlegen lassen sich Ausgaben beim Erfassen als „Gemeinsam bezahlt“ aufteilen. Die Daten bleiben auf diesem Gerät.', 'Person anlegen', () => openPerson())];
   }
   return [
     ...people.map((p) => {
@@ -313,17 +314,17 @@ function settingsView() {
     const el = selectEl(options.map(([v, t]) => [String(v), t]), String(s[key]), { id, onChange: () => set({ [key]: parse(el.value) }) });
     return wrapField(label, el, { id }).el;
   };
-  const days = Array.from({ length: 28 }, (_, i) => [i + 1, `am ${i + 1}.`]);
+  const days = [...Array.from({ length: 28 }, (_, i) => [i + 1, `am ${i + 1}.`]), [START_LAST_WORKDAY, 'am letzten Werktag des Vormonats']];
   const payAccounts = payOptions(s.defaultAccount);
   return [
     card('Budgetmonat',
-      select('Der Monat beginnt', 'startDay', days, Number),
-      h('p', { class: 'hint', text: 'Stell hier deinen Gehaltstag ein. Ab dem 16. zählt der Zeitraum zum Folgemonat. Ändert sich dein Zahltag und liegt er ab dem 16., ändere zuerst den Monatsbeginn und dann den Zahltag beim Gehalt.' })),
+      select('Der Monat beginnt', 'startDay', days, (v) => (v === START_LAST_WORKDAY ? v : Number(v))),
+      h('p', { class: 'hint', text: 'Am besten der Tag des Gehaltseingangs. Ab dem 16. zählt der Zeitraum zum Folgemonat.' })),
     card('Erfassen',
       select('Standardkonto', 'defaultAccount', payAccounts),
       select('Bargeld abheben von', 'withdrawAccount', payOptions(s.withdrawAccount).filter(([id]) => id !== 'bar')),
-      toggle('Spracheingabe', s.voice, (on) => set({ voice: on })).el,
-      h('p', { class: 'hint', text: window.webkitSpeechRecognition ? 'Safari kann den Ton zur Erkennung an Apple senden.' : 'Dieser Browser unterstützt keine Spracheingabe.' })),
+      toggle('Mikrofonknopf anzeigen', s.voice, (on) => set({ voice: on })).el,
+      h('p', { class: 'hint', text: window.webkitSpeechRecognition ? 'Zeigt einen eigenen Mikrofonknopf beim Erfassen. Die Aufnahme kann zur Erkennung an Apple gesendet werden. Das Diktat über die Tastatur funktioniert immer.' : 'Dieser Browser bietet keinen eigenen Mikrofonknopf. Das Diktat über die Tastatur funktioniert trotzdem.' })),
     offlineCard(),
     card('Anzeige',
       select('Farbschema', 'theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Wie das System']]),

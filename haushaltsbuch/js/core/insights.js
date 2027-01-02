@@ -30,7 +30,7 @@ export function insights(state, today) {
     if (row.budget <= 0) continue;
     const { name, id } = row.category;
     if (row.ratio > 1) {
-      add(`cat-over-${id}`, 'warn', `${name} über Budget`, `${fmt(row.spent)} von ${fmt(row.budget)} ausgegeben.`, '#/plan/budget');
+      add(`cat-over-${id}`, 'warn', `${name} über Budget`, `${fmt(row.used)} von ${fmt(row.budget)} ausgegeben.`, '#/plan/budget');
     } else if (row.ratio >= 0.8) {
       add(`cat-near-${id}`, 'info', `${name} fast ausgeschöpft`, `${percent(row.ratio)} des Budgets sind verbraucht.`, '#/plan/budget');
     }

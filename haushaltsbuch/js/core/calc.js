@@ -1,5 +1,5 @@
 // Reine Finanzlogik. Alle Beträge in Cent, "today" immer als Parameter.
-import { addDays, addMonths, diffDays, periodOf, periodRange, shiftPeriod, weekRange } from './dates.js';
+import { addDays, addMonths, diffDays, periodOf, periodRange, ruleDay, shiftPeriod, weekRange } from './dates.js';
 import { SAVING_TYPES } from './model.js';
 import { fmt, splitShares, pctByIncome } from './money.js';
 
@@ -45,8 +45,10 @@ export function occurrences(recurring, to) {
   if (!recurring.start) return out;
   const last = recurring.end && recurring.end < to ? recurring.end : to;
   for (let k = 0; k < 2400; k++) {
-    const date = addMonths(recurring.start, k * recurring.interval);
+    const month = addMonths(recurring.start, k * recurring.interval);
+    const date = recurring.rule ? ruleDay(month.slice(0, 7), recurring.rule) : month;
     if (date > last) break;
+    if (date < recurring.start) continue;
     out.push(date);
   }
   return out;
@@ -168,6 +170,10 @@ export function summary(state, key, today) {
   };
 }
 
+/**
+ * Feste Zahlungen laufen immer über die Fixkosten. Gegen ein Budget zählen sie nur, wenn die
+ * Kategorie selbst zu den Fixkosten gehört (Budget "Miete" für die Miete).
+ */
 export function categoryStatus(state, key) {
   const { budgets } = planFor(state, key);
   const items = txOfPeriod(state, key);
@@ -178,13 +184,21 @@ export function categoryStatus(state, key) {
       const spent = sum(items.filter((t) => t.categoryId === category.id), budgetAmount);
       const pending = sum(due.filter((u) => u.recurring.categoryId === category.id), (u) => u.myAmount);
       const budget = budgets[category.id] ?? 0;
+      const booked = sum(items.filter((t) => t.categoryId === category.id && t.recurringId), budgetAmount);
+      const outside = category.group === 'fix' ? 0 : booked + pending;
+      const used = category.group === 'fix' ? spent : spent - booked;
+      const open = category.group === 'fix' ? pending : 0;
       return {
         category,
         spent,
         upcoming: pending,
         budget,
-        left: budget > 0 ? budget - spent - pending : 0,
-        ratio: budget > 0 ? spent / budget : 0,
+        used, // zählt gegen das Budget
+        open, // noch fällig und zählt gegen das Budget
+        outside, // feste Zahlungen dieser Kategorie, laufen über die Fixkosten
+        outsideDone: outside ? booked : 0,
+        left: budget > 0 ? budget - used - open : 0,
+        ratio: budget > 0 ? used / budget : 0,
       };
     })
     .filter((x) => !x.category.archived || x.spent > 0 || x.upcoming > 0);
@@ -328,13 +342,14 @@ export function moneyFlow(state, key, today) {
   const past = month.isPast;
   const uses = [];
   const add = (list, id, label, amount, extra = {}) => { if (amount > 0) list.push({ id, label, amount, ...extra }); };
-  const sizeOf = (r) => (past ? r.spent : Math.max(r.budget, r.spent + r.upcoming));
+  const sizeOf = (r) => (past ? r.used : Math.max(r.budget, r.used + r.open));
+  const outside = (r) => (past ? r.outsideDone : r.outside);
 
   const fix = status.filter((r) => r.category.group === 'fix');
-  add(uses, 'fix', 'Fixkosten', sum(fix, sizeOf), { kind: 'fix', done: sum(fix, (r) => r.spent) });
+  add(uses, 'fix', 'Fixkosten', sum(fix, sizeOf) + sum(status, outside), { kind: 'fix', done: sum(fix, (r) => r.used) + sum(status, (r) => r.outsideDone) });
   for (const r of status.filter((x) => x.category.group !== 'fix').sort((a, b) => sizeOf(b) - sizeOf(a))) {
     add(uses, r.category.id, r.category.name, sizeOf(r), {
-      kind: 'budget', icon: r.category.icon, done: r.spent, budget: r.budget, over: r.budget > 0 && r.left < 0,
+      kind: 'budget', icon: r.category.icon, done: r.used, budget: r.budget, over: r.budget > 0 && r.left < 0,
     });
   }
 
@@ -366,9 +381,9 @@ export function moneyFlow(state, key, today) {
     add(uses, 'free', 'Nicht verplant', buffer, { kind: 'free', done: 0 });
     // Was weder Einnahme noch Erspartes ist, lag schon auf dem Konto (oder fehlte dort).
     const before = sum(uses, (u) => u.amount) - Math.max(0, -buffer) - inflow;
-    add(sources, 'before', 'Schon da', before);
-    add(uses, 'gap', 'Fehlte schon', -before, { kind: 'gap', done: -before });
-    add(sources, 'missing', 'Fehlt noch', -buffer, { kind: 'missing' });
+    add(sources, 'before', 'Übertrag', before);
+    add(uses, 'gap', 'Kontominus', -before, { kind: 'gap', done: -before });
+    add(sources, 'missing', 'Nicht gedeckt', -buffer, { kind: 'missing' });
   }
   return { key, past, sources, uses, total: sum(uses, (u) => u.amount), budgets: rows.length };
 }
@@ -392,7 +407,7 @@ export function envelopes(state, key, today) {
   const month = summary(state, key, today);
   const status = categoryStatus(state, key);
   const rows = status.filter((r) => r.budget > 0);
-  const budgeted = new Set(rows.map((r) => r.category.id));
+  const budgeted = new Set(rows.filter((r) => r.category.group === 'fix').map((r) => r.category.id));
   const inBudgets = sum(rows, (r) => Math.max(0, r.left));
   const budgetTotal = sum(rows, (r) => r.budget);
   const fixed = month.spentFixed + month.upcoming;
@@ -734,7 +749,7 @@ export function suggestBudgets(state, today) {
   const periods = keys.map((key) => txOfPeriod(state, key));
   for (const c of state.categories) {
     if (c.kind !== 'expense' || c.archived) continue;
-    const values = periods.map((items) => sum(items.filter((t) => t.categoryId === c.id), budgetAmount)).sort((a, b) => a - b);
+    const values = periods.map((items) => sum(items.filter((t) => t.categoryId === c.id && (c.group === 'fix' || !t.recurringId)), budgetAmount)).sort((a, b) => a - b);
     const mid = Math.floor(values.length / 2);
     const median = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
     if (median > 0) result[c.id] = Math.max(500, Math.round(median / 500) * 500);

@@ -7,7 +7,8 @@ import { insights } from '../core/insights.js';
 import { addDays, diffDays, periodLabel } from '../core/dates.js';
 import { card, cardHead, row, rows, meter, shortDate, category, button, byId, percent, firstSaving, activeAccounts } from './common.js';
 import { toInput } from '../core/money.js';
-import { toast } from './sheet.js';
+import { toast, openSheet } from './sheet.js';
+import { txRow } from './bookings.js';
 import { openAccount } from './more.js';
 import { setSavingsDone, closeMonth } from '../core/actions.js';
 import { selectEl, readMoney } from './form.js';
@@ -27,14 +28,15 @@ export function overview() {
     heroCard(env, closing),
     closing ? closeCard(closing) : null,
     fresh && !env.rows.length ? null : budgetCard(env),
+    recentCard(),
     dueCard(),
     insightCard()
   ];
 }
 
 function startCard() {
-  return card('Leg los',
-    h('p', { class: 'muted', text: 'Trag Gehalt und Fixkosten ein, dann siehst du hier, was du noch ausgeben kannst. Ausgaben erfasst du mit dem ＋ unten.' }),
+  return card('Einrichtung',
+    h('p', { class: 'muted', text: 'Mit Gehalt und Fixkosten zeigt die Startseite, was diesen Monat noch verfügbar ist. Neue Ausgaben über das Plus unten.' }),
     h('div', { class: 'btnrow' },
       button('Gehalt und Miete eintragen', openSetup, 'primary'),
       button('Backup übernehmen', openMove)));
@@ -54,12 +56,12 @@ function heroCard(env, closing) {
       h('div', { class: 'stat' }, h('span', { text: 'In Budgets' }), h('strong', { text: money(inBudgets) })),
       h('div', { class: 'stat' }, h('span', { text: 'Nicht verplant' }), h('strong', { class: buffer < 0 ? 'neg' : null, text: money(buffer) }))),
     buffer < 0 && env.budgetTotal > 0
-      ? h('p', { class: 'small neg' }, `Deine Budgets sind um ${money(-buffer)} zu hoch. `, h('a', { class: 'inline-link', href: '#/plan/budget' }, 'Zum Plan'))
+      ? h('p', { class: 'small neg' }, `Die Budgets sind um ${money(-buffer)} höher als das verfügbare Geld. `, h('a', { class: 'inline-link', href: '#/plan/budget' }, 'Zum Plan'))
       : null,
     closing ? null : savingsTodo(month), // beim Monatsabschluss geht es schon ums Sparen
     balanceHint(month),
     month.ledger || month.income > 0 ? null : h('div', { class: 'stack' },
-      h('p', { class: 'small', text: 'Ohne Einnahmen stimmt die Zahl noch nicht. Trag dein Gehalt ein.' }),
+      h('p', { class: 'small', text: 'Für eine korrekte Berechnung fehlt noch das Gehalt.' }),
       app.state.tx.length || app.state.recurring.length ? button('Gehalt eintragen', openSetup) : null),
     h('div', { class: 'hero-links' },
       breakdown(env),
@@ -105,7 +107,7 @@ function closeCard(close) {
     try {
       const undo = run((s) => closeMonth(s, close.key, { amount, from: close.from, to: pick.to }, today));
       view.close = null;
-      toast(amount ? 'Umbuchung eingetragen.' : 'Für diesen Monat abgehakt.', { action: 'Rückgängig', onAction: () => run(() => undo()) });
+      toast(amount ? 'Umbuchung eingetragen.' : 'Abschluss übersprungen.', { action: 'Rückgängig', onAction: () => run(() => undo()) });
     } catch (err) {
       toast(err.message);
     }
@@ -123,10 +125,10 @@ function closeCard(close) {
       return;
     }
     const after = calc.afterMove(state, { amount, from: close.from, to: pick.to }, today);
-    const extra = amount > close.rest ? `${money(amount - close.rest)} davon kommen aus dem ${current}. ` : '';
-    const left = after.free < 0 ? `Danach fehlen dir ${money(-after.free)}.` : `Danach bleiben dir ${money(after.free)} zum Ausgeben.`;
-    const warn = after.balance < 0 ? 'Dein Girokonto wäre dann im Minus.'
-      : after.buffer < 0 ? `Dann fehlen ${money(-after.buffer)} für deine Budgets.` : null;
+    const extra = amount > close.rest ? `Davon ${money(amount - close.rest)} aus dem ${current}. ` : '';
+    const left = after.free < 0 ? `Danach fehlen ${money(-after.free)}.` : `Danach verfügbar: ${money(after.free)}`;
+    const warn = after.balance < 0 ? 'Das Girokonto wäre damit im Minus.'
+      : after.buffer < 0 ? `Für die Budgets fehlen dann ${money(-after.buffer)}.` : null;
     info.replaceChildren(h('p', { text: extra + left }), warn ? h('p', { class: 'neg', text: warn }) : '');
   }
 
@@ -136,16 +138,16 @@ function closeCard(close) {
     : null;
   update();
 
-  return card(`${monthName(close.key)} ist geschafft`,
+  return card(`Abschluss ${monthName(close.key)}`,
     h('p', { class: 'mid', text: `${money(close.rest, { round: close.rest % 100 === 0 })} übrig` }),
     question,
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Betrag wählen' }, options, other),
     field,
     select ? h('div', { class: 'field' }, h('label', { for: targetId }, 'Konto'), select) : null,
     info,
-    close.incomePending > 0 ? h('p', { class: 'small warn-text', text: 'Dein Lohn ist noch nicht da. Warte am besten so lange.' }) : null,
+    close.incomePending > 0 ? h('p', { class: 'small warn-text', text: 'Das Gehalt ist noch nicht eingegangen. Am besten erst danach umbuchen.' }) : null,
     h('div', { class: 'btnrow' }, book, button('Diesmal nicht', () => finish(0))),
-    h('p', { class: 'hint', text: 'Die Überweisung selbst machst du bei deiner Bank.' }));
+    h('p', { class: 'hint', text: 'Die Überweisung erfolgt separat bei der Bank.' }));
 }
 
 /** Sparrate, die noch aufs Tagesgeld muss und für die kein Dauerauftrag ansteht. */
@@ -168,7 +170,7 @@ function balanceHint({ ledger }) {
   const giro = ledger ? null : activeAccounts().find((a) => a.type === 'giro' && a.opening === null);
   if (!giro) return null;
   return h('div', { class: 'stack' },
-    h('p', { class: 'small', text: 'Trag deinen Kontostand ein, dann rechne ich mit deinem echten Geld.' }),
+    h('p', { class: 'small', text: 'Mit dem Kontostand wird die Berechnung genauer.' }),
     button('Kontostand eintragen', () => openAccount(giro)));
 }
 
@@ -180,7 +182,7 @@ function usageBar({ month, usedRatio }) {
     h('div', { class: 'usage', role: 'img', 'aria-label': `${used} vom Geld für den Alltag ausgegeben, ${Math.round(pos)} % vom Monat sind vorbei` },
       h('div', { class: 'usage-track' }, h('i', { vars: { '--w': `${usedRatio * 100}%` } })),
       h('span', { class: 'usage-today', vars: { '--pos': `${pos}%` } })),
-    h('p', { class: 'usage-key' }, h('span', { text: `${used} ausgegeben` }), h('span', { text: 'Strich: heute' })));
+    h('p', { class: 'usage-key' }, h('span', { text: `${used} ausgegeben` }), h('span', { text: 'Markierung: heute' })));
 }
 
 function breakdown({ month, free, fixed }) {
@@ -209,15 +211,15 @@ function breakdown({ month, free, fixed }) {
         line('− Schon ausgegeben', month.spentVariable)
       ],
       line('= Noch zum Ausgeben', free, 'total')),
-    ledger ? null : h('p', { class: 'small muted', text: 'Fixkosten zählen mit, auch wenn sie erst noch abgebucht werden.' }),
+    ledger ? null : h('p', { class: 'small muted', text: 'Einschließlich Fixkosten, die noch fällig sind.' }),
     forecast === null || forecast === undefined ? null
-      : h('p', { class: 'small muted', text: `Wenn du so weitermachst, ${forecast < 0 ? `fehlen am Ende ${money(-forecast)}` : `bleiben am Ende ${money(forecast)}`}.` }));
+      : h('p', { class: 'small muted', text: `Prognose zum Monatsende: ${money(forecast)}` }));
 }
 
 function budgetCard(env) {
   if (!env.rows.length) {
     return card('Budgets festlegen',
-      h('p', { class: 'muted', text: 'Reserviere Geld für Lebensmittel, Freizeit und so weiter. Dann siehst du hier, was wo noch drin ist.' }),
+      h('p', { class: 'muted', text: 'Monatsbeträge für Lebensmittel, Freizeit und weitere Kategorien festlegen und den Rest jederzeit im Blick behalten.' }),
       button('Budgets festlegen', () => { location.hash = '#/plan/budget'; }, 'primary'));
   }
   // Fixkosten-Budgets nur, solange noch etwas offen oder drüber ist. Am meisten verbraucht zuerst.
@@ -233,18 +235,45 @@ function budgetCard(env) {
       rows(rest.map(budgetRow))) : null);
 }
 
-function budgetRow({ category: c, left, budget, upcoming, ratio }) {
+function budgetRow(r) {
+  const { category: c, left, budget, open, ratio } = r;
   const over = left < 0;
   const bar = meter(ratio, `${percent(ratio)} vom Budget ausgegeben`);
   if (over) bar.classList.add('bad');
-  return h('li', null, h('button', { type: 'button', class: 'row', onClick: () => openEntry(null, { categoryId: c.id }) },
+  return h('li', null, h('button', { type: 'button', class: 'row', onClick: () => openBudgetDetail(r) },
     h('span', { class: 'row-icon', 'aria-hidden': 'true' }, c.icon),
     h('span', { class: 'row-main' },
       h('span', { class: 'budget-line' },
         h('span', { class: 'row-title' }, c.name),
-        h('strong', { class: `budget-left ${over ? 'neg' : ''}`, text: over ? `${money(-left)} drüber` : `noch ${money(left)}` })),
+        h('strong', { class: `budget-left ${over ? 'neg' : ''}`, text: over ? `${money(-left)} über Budget` : `${money(left)} übrig` })),
       bar,
-      h('span', { class: 'row-sub' }, `von ${money(budget, { round: budget % 100 === 0 })}${upcoming ? `, ${money(upcoming)} noch fällig` : ''}`))));
+      h('span', { class: 'row-sub' }, `von ${money(budget, { round: budget % 100 === 0 })}${open ? `, ${money(open)} noch fällig` : ''}`))));
+}
+
+/** Was steckt in diesem Budget? Alle Buchungen des Monats, feste Zahlungen getrennt. */
+function openBudgetDetail({ category: c, used, budget, left, outside }) {
+  const list = calc.txOfPeriod(app.state, currentPeriod()).filter((t) => t.categoryId === c.id && t.type === 'expense').sort(newestFirst);
+  const inBudget = list.filter((t) => c.group === 'fix' || !t.recurringId);
+  const sheet = openSheet({
+    title: `${c.icon} ${c.name}`,
+    content: h('div', { class: 'stack' },
+      h('p', { class: 'mid', text: left < 0 ? `${money(-left)} über Budget` : `${money(left)} übrig` }),
+      h('p', { class: 'muted', text: `${money(used)} von ${money(budget)} ausgegeben` }),
+      inBudget.length ? rows(inBudget.map((t) => txRow(t, () => sheet.close()))) : h('p', { text: 'Noch keine Buchungen in diesem Monat.' }),
+      outside ? h('p', { class: 'hint', text: `Dazu ${money(outside)} feste Zahlungen. Sie zählen zu den Fixkosten, nicht zum Budget.` }) : null),
+    buttons: [
+      { label: 'Budget ändern', onClick: (s) => { s.close(); location.hash = '#/plan/budget'; } },
+      { label: 'Ausgabe eintragen', kind: 'primary', onClick: (s) => { s.close(); openEntry(null, { categoryId: c.id }); } }
+    ]
+  });
+}
+
+const newestFirst = (a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0);
+
+function recentCard() {
+  const list = app.state.tx.filter((t) => t.date <= app.today).sort(newestFirst).slice(0, 4);
+  if (!list.length) return null;
+  return card(cardHead('Letzte Buchungen', 'Alle', () => { location.hash = '#/buchungen'; }), rows(list.map((t) => txRow(t))));
 }
 
 function dueCard() {

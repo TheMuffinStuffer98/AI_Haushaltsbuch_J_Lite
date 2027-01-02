@@ -182,3 +182,9 @@ Sankey als SVG in `js/ui/flow.js`, selbst gerechnet, keine Bibliothek:
 - viewBox-Breite an die echte Kartenbreite anpassen (ResizeObserver oder Breite beim Zeichnen), damit Schrift wirklich ≥ 12px bleibt und mit der Schriftgröße mitwächst.
 - Antippen/Tastatur auf ein Ziel hebt es hervor und zeigt darunter eine Zeile mit Details und bei budget den Link „Ausgabe eintragen“. role="img" mit Zusammenfassung, darunter „Als Tabelle“ (wie beim Verlauf). Beträge verbergen greift überall.
 - Leerzustand, wenn total 0. prefers-reduced-motion beachten; keine Dauer-Animation.
+
+# Version 2.4
+- Feste Zahlungen (recurringId) zählen nur gegen Budgets der Gruppe „fix“, sonst immer zu den Fixkosten (`categoryStatus`: used/open/outside).
+- `recurring.rule`: lastWorkday, firstWorkday, lastDay (bundesweite Feiertage berücksichtigt). `settings.startDay = 'lastWorkday'`: Budgetmonat beginnt am letzten Werktag des Vormonats.
+- Bonerkennung liest unsichere Bons in bis zu drei Größen, `mergeReceipts` entscheidet. Foto: schmale Seite bis 1800 px.
+- Texte sachlich: keine Ich-Form der App, keine Plauderei.

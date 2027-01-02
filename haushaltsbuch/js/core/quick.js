@@ -234,6 +234,19 @@ export function parseQuick(text, state, today) {
   };
 }
 
+/** Fasst mehrere Lesungen desselben Bons zusammen: sicher ist, was zweimal gleich gelesen wurde. */
+export function mergeReceipts(reads) {
+  const hits = reads.filter((r) => r.amount);
+  const same = hits.find((r) => hits.some((x) => x !== r && x.amount === r.amount));
+  const best = hits.find((r) => r.sure) ?? same ?? hits[0] ?? reads[0];
+  return {
+    ...best,
+    sure: best.sure || best === same,
+    payee: best.payee || reads.find((r) => r.payee)?.payee || '',
+    date: best.date ?? reads.find((r) => r.date)?.date ?? null,
+  };
+}
+
 /** Liest Summe, Händler und Datum aus dem OCR-Text eines Kassenbons. */
 export function parseReceipt(text, state, today) {
   const lines = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -243,10 +256,26 @@ export function parseReceipt(text, state, today) {
     const [, whole, frac] = all[all.length - 1];
     return Number(whole.replace(/\./g, '')) * 100 + Number(frac);
   };
-  const firstIn = (pattern) => lines.filter((l) => pattern.test(l)).map(lineAmount).find((n) => n > 0) ?? null;
+  // Zwischensummen, Steuer, Rabatt und Rückgeld sind nie der Endbetrag
+  const noise = /zwischen|zw\.|m?w\.?st|steuer|\bust\b|netto\w|nettobe|rabatt|ersparnis|gespart|r[uü]ckgeld|wechselgeld|gegeben|\bgeg\b|punkte|coupon|%/i;
+  const firstIn = (pattern, strict = true) => {
+    for (const [i, line] of lines.entries()) {
+      if (!pattern.test(line) || (strict && noise.test(line))) continue;
+      // Steht der Betrag in der Zeile darunter, zählt der
+      const next = lines[i + 1];
+      const n = lineAmount(line) ?? (next && !/[a-zäöü]{4,}/i.test(next) ? lineAmount(next) : null);
+      if (n > 0) return n;
+    }
+    return null;
+  };
 
-  let amount = firstIn(/summe|gesamt|total|zu zahlen|zu bezahlen|betrag|endbetrag|\bsum\b/i)
-    ?? firstIn(/\b(bar|ec|karte|kartenzahlung|girocard|visa|mastercard|gegeben)\b/i);
+  // Vom eindeutigsten Wort zum schwächsten; "s[uü]mm?e" fängt typische Lesefehler mit ab
+  let amount = firstIn(/zu zahlen|zu bezahlen|end(betrag|summe)|rechnungsbetrag|zahlbetrag|gesamt(betrag|summe)/i)
+    ?? firstIn(/[s5][uü][mn]{2,3}[ea]|gesamt|\btotal\b|\bsum\b/i)
+    ?? firstIn(/\b(ec|karte|kartenzahlung|girocard|visa|mastercard|maestro|bar)\b/i)
+    ?? firstIn(/gesamt(betrag|summe)|[s5][uü][mn]{2,3}[ea]|betrag/i, false)
+    ?? firstIn(/\b(ec|karte|girocard|visa|mastercard|maestro|bar)\b/i, false)
+    ?? firstIn(/gegeben/i, false);
   if (amount === null) {
     let max = 0;
     for (const line of lines) {
@@ -278,5 +307,7 @@ export function parseReceipt(text, state, today) {
   }
 
   const categoryId = payee ? guessCategory(`${payee} ${String(text).slice(0, 300)}`, state) : fallbackCategory(state, 'expense');
-  return { amount, payee, date, categoryId };
+  // Auf den meisten Bons steht der Endbetrag mehrfach (Summe, Zahlung, Steuertabelle)
+  const sure = amount !== null && lines.filter((l) => lineAmount(l) === amount).length > 1;
+  return { amount, payee, date, categoryId, sure };
 }

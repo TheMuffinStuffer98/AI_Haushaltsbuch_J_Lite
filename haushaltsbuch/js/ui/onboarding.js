@@ -6,7 +6,7 @@ import { openSheet } from './sheet.js';
 import { formSheet, FieldError, readMoney } from './form.js';
 import { saveRecurring, saveAccount, setBalance, setPlan, setSavingsDone, materialize } from '../core/actions.js';
 import { planFor, accountBalance } from '../core/calc.js';
-import { addDays, periodOf, periodRange } from '../core/dates.js';
+import { addDays, periodOf, periodRange, START_LAST_WORKDAY } from '../core/dates.js';
 
 export function markOnboarded() {
   if (!app.state.settings.onboarded) run((s) => { s.settings.onboarded = true; });
@@ -33,13 +33,14 @@ export function openSetup() {
   const saved = spar ? accountBalance(app.state, spar, app.today) : null;
   formSheet({
     title: 'Kurz einrichten',
-    intro: 'Alles freiwillig und später änderbar. Du hast schon ein Backup? Dann „Überspringen“ und auf der Startseite „Backup übernehmen“ wählen.',
+    intro: 'Alle Angaben sind freiwillig und später änderbar. Ein vorhandenes Backup lässt sich nach „Überspringen“ auf der Startseite übernehmen.',
     saveLabel: 'Fertig',
     extra: [{ label: 'Überspringen', onClick: (s) => { markOnboarded(); s.close(); } }],
     fields: [
       ...(hasIncome ? [] : [
         { key: 'salary', label: 'Gehalt netto pro Monat', type: 'money' },
-        { key: 'payday', label: 'Zahltag (Tag im Monat)', type: 'int', range: [1, 31], value: '1' }
+        { key: 'lastWorkday', type: 'check', label: 'Gehalt kommt am letzten Werktag', value: false },
+        { key: 'payday', label: 'Zahltag (Tag im Monat)', type: 'int', range: [1, 31], value: '1', show: (v) => !v.lastWorkday }
       ]),
       { key: 'balance', label: 'Aktueller Kontostand', type: 'money', value: current === null ? null : Math.abs(current) },
       { key: 'negative', type: 'check', label: 'Das Konto ist im Minus', value: (current ?? 0) < 0 },
@@ -50,20 +51,21 @@ export function openSetup() {
       { key: 'rentOpen', type: 'check', label: 'Miete ist noch nicht vom Konto abgebucht', show: (v) => readMoney(v.rent) > 0 }
     ],
     submit: (v) => {
-      if (v.salary && !v.payday) throw new FieldError('payday', 'Wann kommt das Gehalt?');
+      if (v.salary && !v.lastWorkday && !v.payday) throw new FieldError('payday', 'Wann kommt das Gehalt?');
       run((s) => {
         const today = app.today;
         const fresh = !s.tx.length;
         // Der Budgetmonat läuft von Gehalt zu Gehalt.
-        if (fresh && v.salary) s.settings.startDay = Math.min(v.payday, 28);
+        if (v.salary && v.lastWorkday) s.settings.startDay = START_LAST_WORKDAY;
+        else if (fresh && v.salary) s.settings.startDay = Math.min(v.payday, 28);
         const key = periodOf(today, s.settings.startDay);
         const { from, to } = periodRange(key, s.settings.startDay);
         if (fresh) s.plan.start = key;
-        const monthly = (type, name, amount, day, categoryName) => saveRecurring(s, {
-          type, name, amount, interval: 1, start: dayInRange(day, from, to), accountId: account.id,
+        const monthly = (type, name, amount, day, categoryName, rule = null) => saveRecurring(s, {
+          type, name, amount, interval: 1, rule, start: rule ? from : dayInRange(day, from, to), accountId: account.id,
           categoryId: findCategory(s, type, categoryName), fund: 'month'
         }, today);
-        if (v.salary) monthly('income', 'Gehalt', v.salary, v.payday, 'Gehalt');
+        if (v.salary) monthly('income', 'Gehalt', v.salary, v.payday, 'Gehalt', v.lastWorkday ? 'lastWorkday' : null);
         const rent = v.rent && monthly('expense', 'Miete', v.rent, 1, 'Miete');
         if (v.savings) setPlan(s, key, { ...planFor(s, key), savings: v.savings });
         if (v.done) setSavingsDone(s, key, true);

@@ -7,7 +7,7 @@ import {
   card, cardHead, row, rows, empty, meter, button, category, stat, amountClass, signed, percent, activeAccounts,
   monthStepper, intervalLabel, shortDate, longDate, accountName
 } from './common.js';
-import { openRecurring } from './recurring.js';
+import { openRecurring, RULE_LABEL } from './recurring.js';
 import { openAccount } from './more.js';
 import { setPlan, setOverride, adjustPot, saveGoal, allocate, deleteGoal } from '../core/actions.js';
 import { periodLabel, addDays } from '../core/dates.js';
@@ -37,35 +37,36 @@ function budgetView() {
   return [
     monthStepper(key, (next) => { view.planMonth = next; app.render(); }),
     card('Dein Monat',
-      h('p', { class: 'muted', text: 'Budgets sind reserviertes Geld. Was du ausgibst, geht aus dem passenden Budget.' }),
+      h('p', { class: 'muted', text: 'Feste Zahlungen laufen über die Fixkosten, alles andere über die Budgets.' }),
       h('ul', { class: 'calc' },
         line('Einnahmen', month.income),
         line('− Sparen', month.savings),
         line('− Rücklagen', month.reserve),
-        line('− Fixkosten ohne Budget', env.fixedOutside),
+        line('− Fixkosten', env.fixedOutside),
         line('− Budgets', env.budgetTotal),
         line('= Noch zu verteilen', toAssign, `total ${toAssign < 0 ? 'neg' : ''}`)),
-      toAssign < 0 ? h('p', { class: 'small neg', text: 'Du hast mehr verplant, als da ist.' }) : null,
+      toAssign < 0 ? h('p', { class: 'small neg', text: 'Die Planung übersteigt die Einnahmen.' }) : null,
       month.ledger ? h('p', { class: `small ${env.buffer < 0 ? 'neg' : 'muted'}`, text: env.buffer < 0
-        ? `Auf dem Konto fehlen dafür ${money(-env.buffer)}.`
-        : `Mit deinem echten Kontostand sind gerade ${money(env.buffer)} nicht verplant.` }) : null,
+        ? `Laut Kontostand sind ${money(-env.buffer)} nicht gedeckt.`
+        : `Laut Kontostand aktuell nicht verplant: ${money(env.buffer)}` }) : null,
       h('div', { class: 'btnrow' },
         button('Budgetplan ändern', () => openBudget(key), 'primary'),
         button('Nur diesen Monat', () => openOverride(key)))),
     active.length
       ? card('Budgets',
-        h('p', { class: 'hint', text: 'Antippen, um ein Budget zu ändern.' }),
+        h('p', { class: 'hint', text: 'Zum Ändern antippen.' }),
         rows(active.map((s) => budgetRow(key, s))),
         idle.length ? h('details', { class: 'more' }, h('summary', null, 'Weitere Kategorien'), rows(idle.map((s) => budgetRow(key, s)))) : null)
-      : empty('Noch kein Budget', 'Leg fest, wie viel du je Kategorie ausgeben willst. Nach ein paar Wochen kann ich dir Werte vorschlagen.', 'Budget anlegen', () => openBudget(key))
+      : empty('Noch kein Budget', 'Lege je Kategorie einen Monatsbetrag fest. Nach dem ersten abgeschlossenen Monat gibt es Vorschläge.', 'Budget anlegen', () => openBudget(key))
   ];
 }
 
 function budgetRow(key, s) {
   const info = [
-    s.budget ? (s.left < 0 ? `${money(-s.left)} drüber` : `noch ${money(s.left)}`) : null,
-    s.spent ? `${money(s.spent)} ausgegeben` : null,
-    s.upcoming ? `${money(s.upcoming)} noch fällig` : null
+    s.budget ? (s.left < 0 ? `${money(-s.left)} über Budget` : `${money(s.left)} übrig`) : null,
+    s.used ? `${money(s.used)} ausgegeben` : null,
+    s.open ? `${money(s.open)} noch fällig` : null,
+    s.outside ? `${money(s.outside)} Fixkosten` : null
   ].filter(Boolean).join(' · ');
   const bar = s.budget ? meter(s.ratio, `${percent(s.ratio)} vom Budget`, { neutral: s.category.group === 'fix' && s.left >= 0 }) : null;
   if (s.left < 0) bar.classList.add('bad');
@@ -113,7 +114,7 @@ function openBudget(key) {
     h('p', { class: 'hint', hidden: !state.plan.overrides?.[key], text: `Für ${periodLabel(key)} gilt außerdem, was du unter „Nur diesen Monat“ eingetragen hast.` }),
     { key: 'savings', label: 'Sparen pro Monat', type: 'money', value: planned.savings },
     { key: 'reserve', label: 'Rücklagen pro Monat', type: 'money', value: planned.reserve,
-      hint: recommended ? `Für deine seltenen Kosten empfehle ich mindestens ${money(recommended)}.` : 'Geld für seltene Kosten und Notfälle.' },
+      hint: recommended ? `Empfohlen für unregelmäßige Kosten: ${money(recommended)}` : 'Geld für seltene Kosten und Notfälle.' },
     info,
     h('button', { type: 'button', class: 'btn block', onClick: suggest }, 'Vorschlag aus den letzten 3 Monaten übernehmen'),
     ...cats.map((c) => ({ key: `b:${c.id}`, label: `${c.icon} ${c.name}`, type: 'money', value: planned.budgets?.[c.id] ?? null }))
@@ -142,7 +143,7 @@ function openBudget(key) {
   function suggest() {
     const values = calc.suggestBudgets(state, today);
     const entries = Object.entries(values || {});
-    if (!entries.length) { sheet.setError('Dafür brauche ich mindestens einen abgeschlossenen Monat mit Buchungen.'); return; }
+    if (!entries.length) { sheet.setError('Vorschläge gibt es nach dem ersten abgeschlossenen Monat mit Buchungen.'); return; }
     sheet.setError('');
     const inputs = [...form.el.querySelectorAll('input')];
     for (const [catId, cents] of entries) {
@@ -188,7 +189,7 @@ function recurringView() {
   const { state } = app;
   const add = button('Neu anlegen', () => openRecurring(), 'primary');
   if (!state.recurring.length) {
-    return [empty('Noch nichts Regelmäßiges', 'Miete, Abos, Versicherungen und Gehalt trägst du einmal ein. Gebucht wird dann von allein.', 'Ersten Eintrag anlegen', () => openRecurring())];
+    return [empty('Noch nichts Regelmäßiges', 'Miete, Abos, Versicherungen und Gehalt einmal eintragen, gebucht wird automatisch.', 'Ersten Eintrag anlegen', () => openRecurring())];
   }
   const monthly = calc.recurringMonthly(state, app.today);
   const recommended = calc.suggestedReserve(state, app.today);
@@ -199,7 +200,7 @@ function recurringView() {
   const item = (r) => {
     const end = r.end && r.end < app.today;
     const sub = [
-      intervalLabel(r.interval),
+      r.rule ? `${intervalLabel(r.interval)}, ${RULE_LABEL[r.rule].replace(/^(Letzte|Erste)r /, (m, word) => `am ${word.toLowerCase()}n `)}` : intervalLabel(r.interval),
       r.paused ? 'pausiert' : end ? 'beendet' : next.get(r.id) ? `nächste ${shortDate(next.get(r.id))}` : null,
       r.type === 'transfer' ? `${accountName(r.accountId)} → ${accountName(r.toAccountId)}` : null,
       r.fund === 'reserve' ? 'aus Rücklagen' : null,
@@ -258,8 +259,8 @@ function openPot(pot, label, current) {
   formSheet({
     title: `${label} abgleichen`,
     intro: linked
-      ? `Laut App: ${money(current)}. Rücklagen sind ein Teil von deinem Tagesgeld. Trag ein, wie viel davon es sein soll.`
-      : `Laut App: ${money(current)}. Trag ein, was wirklich da ist. Die Differenz wird als Korrektur vermerkt.`,
+      ? `Laut App: ${money(current)}. Rücklagen sind ein Teil des Tagesgelds. Gewünschten Anteil eintragen.`
+      : `Laut App: ${money(current)}. Tatsächlichen Stand eintragen, die Differenz wird als Korrektur vermerkt.`,
     fields: [
       { key: 'target', label: 'Tatsächlicher Stand in Euro', type: 'money', value: Math.abs(current), required: true },
       ...(linked ? [] : [{ key: 'negative', type: 'check', label: 'Der Stand ist im Minus', value: current < 0 }])

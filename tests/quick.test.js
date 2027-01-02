@@ -59,6 +59,6 @@ test('Töpfe und Lernen aus Buchungen', () => {
 
 test('Kassenbon', () => {
   const r = parseReceipt('REWE Markt\nHauptstr. 1\nBrot 2,49\nSUMME EUR 23,47\ngegeben 30,00\n17.03.2026 12:01', setup(), TODAY);
-  assert.deepEqual(r, { amount: 2347, payee: 'Rewe', date: '2026-03-17', categoryId: 'lebensmittel' });
-  assert.deepEqual(parseReceipt('', setup(), TODAY), { amount: null, payee: '', date: null, categoryId: 'sonstiges' });
+  assert.deepEqual(r, { amount: 2347, payee: 'Rewe', date: '2026-03-17', categoryId: 'lebensmittel', sure: false });
+  assert.deepEqual(parseReceipt('', setup(), TODAY), { amount: null, payee: '', date: null, categoryId: 'sonstiges', sure: false });
 });

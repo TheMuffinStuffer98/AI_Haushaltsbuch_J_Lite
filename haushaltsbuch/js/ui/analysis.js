@@ -32,7 +32,7 @@ export function analysis() {
       h('div', { class: 'stats' },
         stat('Sparquote', percent(sum.savingsRate)),
         stat('Fixkostenquote', percent(sum.fixedRatio))),
-      h('p', { class: 'hint', text: 'Sparquote: was von den Einnahmen übrig bleibt, gut sind ab 20 %. Fixkostenquote: was fest abgeht, gut sind unter 50 %.' })),
+      h('p', { class: 'hint', text: 'Richtwerte: Sparquote ab 20 %, Fixkostenquote unter 50 % der Einnahmen.' })),
     reserveCard(),
     payeeCard(key)
   ];
@@ -61,7 +61,7 @@ function categoryCard(key) {
 
 function ruleCard(key) {
   if (!calc.incomeOf(app.state, key)) {
-    return card('50/30/20', h('p', { class: 'muted', text: 'Dafür brauche ich deine Einnahmen. Trag dein Gehalt unter Plan bei Fixkosten & Abos ein.' }));
+    return card('50/30/20', h('p', { class: 'muted', text: 'Verfügbar, sobald das Gehalt unter Plan, Fixkosten & Abos eingetragen ist.' }));
   }
   const g = calc.groupShares(app.state, key);
   const parts = [
@@ -73,7 +73,7 @@ function ruleCard(key) {
     h('div', { class: 'stack' }, parts.map(([label, share, target]) => h('div', { class: 'stack' },
       h('div', { class: 'pair' }, h('span', null, label), h('b', { text: `${percent(share)} (Richtwert ${percent(target)})` })),
       h('div', { class: 'meter', role: 'img', 'aria-label': `${label} ${percent(share)}` }, h('i', { vars: { '--w': `${Math.min(1, share) * 100}%` } }))))),
-    h('p', { class: 'hint', text: 'Faustregel 50/30/20: Anteile an deinen Einnahmen in diesem Monat.' }));
+    h('p', { class: 'hint', text: 'Anteile an den Einnahmen dieses Monats.' }));
 }
 
 function reserveCard() {
@@ -81,7 +81,7 @@ function reserveCard() {
   const goal = app.state.settings.essentialsMonths;
   const months = pots.rangeMonths;
   if (months === null || months === undefined || !Number.isFinite(months)) {
-    return card('Notgroschen', h('p', { class: 'muted', text: 'Dafür brauche ich Fixkosten oder einen abgeschlossenen Monat mit Ausgaben.' }));
+    return card('Notgroschen', h('p', { class: 'muted', text: 'Verfügbar mit eingetragenen Fixkosten oder nach dem ersten abgeschlossenen Monat.' }));
   }
   const shown = Math.max(0, months).toLocaleString('de-DE', { maximumFractionDigits: 1 });
   return card('Notgroschen',

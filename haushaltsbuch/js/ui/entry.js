@@ -6,12 +6,12 @@ import { app, run, money, currentPeriod } from './ctx.js';
 import { openSheet, toast } from './sheet.js';
 import { segmented, selectEl, setOptions, toggle, wrapField, readMoney, formSheet } from './form.js';
 import {
-  byId, button, accountOptions, payOptions, firstSaving, accountName, fundOptions, personName, activeAccounts
+  byId, button, accountOptions, payOptions, firstSaving, accountName, fundOptions, shortDate, personName, activeAccounts
 } from './common.js';
 import { toInput } from '../core/money.js';
 import { uid } from '../core/model.js';
 import { addTx, updateTx, deleteTx } from '../core/actions.js';
-import { parseQuick, guessCategory, parseReceipt } from '../core/quick.js';
+import { parseQuick, guessCategory, mergeReceipts, parseReceipt } from '../core/quick.js';
 import { splitShares, pctByIncome, envelopes, budgetAmount } from '../core/calc.js';
 import { addDays, periodOf } from '../core/dates.js';
 
@@ -86,8 +86,8 @@ export function openEntry(tx = null, preset = {}) {
   const chips = h('div', { class: 'chips' });
   const share = shareSection(tx || preset, () => readMoney(amount.value));
   const photo = photoSection(tx, draft, applyReceipt, () => {
-    details.open = true;
-    photo.el.scrollIntoView({ block: 'nearest' });
+    content.scrollIntoView({ block: 'start' });
+    drawSummary();
   });
 
   /* Datum als Heute / Gestern / Anderes */
@@ -106,8 +106,10 @@ export function openEntry(tx = null, preset = {}) {
 
   const quick = tx ? null : quickSection(ids.quick, (text) => {
     const result = text.trim() ? parseQuick(text, state, app.today) : null;
-    if (result) fill(result);
-    return Boolean(result);
+    if (!result) return null;
+    fill(result);
+    return [money(result.amount), result.payee, byId(state.categories, result.categoryId)?.name, result.date === app.today ? null : shortDate(result.date)]
+      .filter(Boolean).join(', ');
   });
 
   const hasExtras = Boolean(tx && (tx.split || (tx.fund && tx.fund !== 'month') || tx.projectId || tx.note || tx.photoId
@@ -117,7 +119,7 @@ export function openEntry(tx = null, preset = {}) {
   const transferSlot = h('div', { class: 'stack' });
   const details = h('details', { class: 'more options', open: hasExtras },
     h('summary', null, h('span', null, 'Mehr Optionen'), summary),
-    h('div', { class: 'stack' }, quick?.el, accountSlot, share.el, f.fund.el, state.projects.length ? f.project.el : null, f.note.el, photo.el));
+    h('div', { class: 'stack' }, accountSlot, share.el, f.fund.el, state.projects.length ? f.project.el : null, f.note.el, photo.el));
 
   function drawTiles() {
     clear(tiles);
@@ -250,8 +252,7 @@ export function openEntry(tx = null, preset = {}) {
     refresh();
   }
 
-  function applyReceipt(text) {
-    const r = parseReceipt(text, state, app.today);
+  function applyReceipt(r) {
     // Nur leere Felder füllen, Datum vom Bon darf das Standarddatum ersetzen.
     if (r.amount && !amount.value.trim()) amount.value = toInput(r.amount);
     if (r.payee && !payee.value.trim()) payee.value = r.payee;
@@ -260,7 +261,9 @@ export function openEntry(tx = null, preset = {}) {
     syncDate();
     drawTiles();
     drawSummary();
-    return Boolean(r.amount);
+    return !r.amount ? 'Kein Betrag erkannt. Bitte von Hand eintragen.'
+      : r.sure ? 'Ausgelesen. Bitte Betrag und Datum kurz prüfen.'
+        : 'Betrag nicht eindeutig lesbar. Bitte mit dem Bon vergleichen.';
   }
 
   type.el.classList.add('compact');
@@ -271,7 +274,7 @@ export function openEntry(tx = null, preset = {}) {
     h('button', { type: 'button', class: 'iconbtn boxed tall', 'aria-label': 'Bonfoto aufnehmen oder wählen', onClick: () => photo.pick() }, icon('camera')));
 
   const content = h('div', { class: 'stack' },
-    type.el, f.amount.el, h('div', null, tilesField.el, after), f.payee.el, chips,
+    quick?.el, type.el, h('div', null, f.amount.el, photo.status), h('div', null, tilesField.el, after), f.payee.el, chips,
     h('div', { class: 'stack' }, days.el, f.date.el), transferSlot, details,
     tx?.recurringId && byId(state.recurring, tx.recurringId)
       ? h('p', { class: 'hint', text: `Automatisch gebucht aus „${byId(state.recurring, tx.recurringId).name}“. Änderungen hier gelten nur für diese Buchung.` })
@@ -286,8 +289,8 @@ export function openEntry(tx = null, preset = {}) {
   let busy = false;
   async function save(sheet) {
     if (busy) return;
-    // Nur die Schnellzeile ausgefüllt: erst übernehmen, dann zeigen lassen.
-    if (quick && !amount.value.trim() && quick.value().trim()) { quick.apply(); return; }
+    // Gerade erst diktiert: erst übernehmen, dann zeigen lassen.
+    if (quick?.pending()) { quick.apply(); return; }
     [...Object.values(f), tilesField].forEach((x) => x.setError(''));
     sheet.setError('');
     const fail = (field, msg, input) => { field.setError(msg); input?.focus(); };
@@ -350,9 +353,9 @@ export function openEntry(tx = null, preset = {}) {
   return sheet;
 }
 
-/* Schnellzeile mit optionaler Spracheingabe */
+/* Eine Zeile für alles: getippt, über die Tastatur diktiert oder mit eigenem Mikrofonknopf */
 function quickSection(id, parse) {
-  const input = h('input', { id, type: 'text', autocomplete: 'off', placeholder: '23,50 Rewe gestern', enterkeyhint: 'go' });
+  const input = h('input', { id, type: 'text', autocomplete: 'off', placeholder: 'z. B. 23,50 Rewe gestern', enterkeyhint: 'go' });
   const Recognition = window.webkitSpeechRecognition;
   const voice = app.state.settings.voice && Recognition;
   const info = h('p', { class: 'hint', 'aria-live': 'polite' });
@@ -366,20 +369,28 @@ function quickSection(id, parse) {
       rec.lang = 'de-DE';
       rec.interimResults = false;
       rec.onresult = (e) => { input.value = e.results[0][0].transcript; apply(); };
-      rec.onerror = () => { info.textContent = 'Spracheingabe hat nicht geklappt. Du kannst auch tippen.'; };
+      rec.onerror = () => { info.textContent = 'Aufnahme nicht möglich. Bitte das Mikrofon der Tastatur nutzen.'; };
       rec.onend = () => { rec = null; mic.setAttribute('aria-pressed', 'false'); };
       mic.setAttribute('aria-pressed', 'true');
       rec.start();
     });
   }
+  const IDLE = 'Betrag, Ort und Tag nennen. Zum Diktieren das Mikrofon der Tastatur antippen.';
+  info.textContent = IDLE;
+  let timer = null;
+  let applied = '';
   function apply() {
-    const ok = parse(input.value);
-    wrap.setError(ok || !input.value.trim() ? '' : 'Ich habe keinen Betrag erkannt.');
-    if (ok) info.textContent = 'Übernommen. Bitte prüfen und speichern.';
+    clearTimeout(timer);
+    timer = null;
+    applied = input.value;
+    const found = applied.trim() ? parse(applied) : null;
+    info.textContent = found ? `Erkannt: ${found}` : applied.trim() ? 'Noch kein Betrag erkannt.' : IDLE;
   }
-  const wrap = wrapField('Schnellzeile', h('div', { class: 'with-btn' }, input, mic, button('Übernehmen', apply)), { id });
-  const el = h('div', null, wrap.el, voice ? h('p', { class: 'hint', text: 'Bei Spracheingabe kann Safari den Ton zur Erkennung an Apple senden.' }) : null, info);
-  return { el, apply, value: () => input.value };
+  // Beim Diktieren kommt der Text stückweise: kurz warten, dann selbst übernehmen.
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 500); });
+  const wrap = wrapField('Diktieren oder tippen', h('div', { class: 'with-btn' }, input, mic), { id });
+  const el = h('div', null, wrap.el, info);
+  return { el, apply, pending: () => input.value !== applied, value: () => input.value };
 }
 
 /* Gemeinsame Kosten */
@@ -388,7 +399,7 @@ function shareSection(source, getAmount) {
   const people = app.state.people.filter((p) => !p.archived || old?.shares[p.id] !== undefined);
   const el = h('div', { class: 'stack' });
   if (!people.length) {
-    el.append(h('p', { class: 'hint', text: 'Zum Teilen legst du unter Mehr, Gemeinsame Kosten eine Person an.' }));
+    el.append(h('p', { class: 'hint', text: 'Zum Teilen zuerst unter Mehr, Gemeinsame Kosten eine Person anlegen.' }));
     return { el, read: () => old, enable: () => false, state: () => null, on: () => Boolean(old), payer: () => old?.paidBy || 'me' };
   }
   const oldOthers = old ? Object.keys(old.shares).filter((k) => k !== 'me') : [];
@@ -483,13 +494,14 @@ function shareSection(source, getAmount) {
 
 /* Bonfoto */
 function photoSection(tx, draft, applyReceipt, onChosen) {
-  const preview = h('img', { class: 'photo', alt: 'Bonfoto', hidden: true });
+  const preview = h('img', { class: 'photo', alt: 'Bonfoto' });
+  const frame = h('button', { type: 'button', class: 'photo-frame', hidden: true, 'aria-label': 'Bonfoto vergrößern oder verkleinern', onClick: () => frame.classList.toggle('zoomed') }, preview);
   const status = h('p', { class: 'hint', 'aria-live': 'polite' });
   const input = h('input', { type: 'file', accept: 'image/*', class: 'sr', tabindex: '-1', 'aria-hidden': 'true' });
   let file = null;
   let current = null;
   const pick = button('Foto wählen', () => input.click());
-  const read = button('Bon auslesen', recognize);
+  const read = button('Erneut auslesen', recognize);
   const remove = button('Foto entfernen', () => {
     draft.photo = null;
     draft.photoRemoved = true;
@@ -499,7 +511,8 @@ function photoSection(tx, draft, applyReceipt, onChosen) {
 
   function show(src) {
     current = src;
-    preview.hidden = !src;
+    frame.hidden = !src;
+    frame.classList.remove('zoomed');
     remove.hidden = !src;
     read.hidden = !src;
     if (src) preview.src = src;
@@ -511,14 +524,14 @@ function photoSection(tx, draft, applyReceipt, onChosen) {
     input.value = '';
     if (!chosen) return;
     onChosen();
-    status.textContent = 'Foto wird verkleinert …';
+    status.textContent = 'Foto wird vorbereitet …';
     try {
       const ocr = await import('../ocr.js');
       draft.photo = await ocr.shrinkPhoto(chosen);
       draft.photoRemoved = false;
       file = chosen;
       show(draft.photo);
-      status.textContent = '';
+      await recognize();
     } catch (err) {
       status.textContent = `Das Foto ließ sich nicht laden. ${err.message || ''}`;
     }
@@ -530,8 +543,12 @@ function photoSection(tx, draft, applyReceipt, onChosen) {
     try {
       const ocr = await import('../ocr.js');
       const source = file || await (await fetch(current)).blob();
-      const text = await ocr.recognize(source, (msg) => { status.textContent = msg; });
-      status.textContent = applyReceipt(text) ? 'Gelesen. Bitte Betrag und Datum prüfen.' : 'Kein Betrag gefunden. Bitte selbst eintragen.';
+      const reads = [];
+      await ocr.recognize(source, (msg) => { status.textContent = msg; }, (text) => {
+        reads.push(parseReceipt(text, app.state, app.today));
+        return mergeReceipts(reads).sure;
+      });
+      status.textContent = applyReceipt(mergeReceipts(reads));
     } catch (err) {
       status.textContent = `Der Bon ließ sich nicht lesen. ${err.message || ''}`;
     } finally {
@@ -543,8 +560,8 @@ function photoSection(tx, draft, applyReceipt, onChosen) {
   if (tx?.photoId) {
     store.getPhoto(tx.photoId).then((url) => { if (url && !draft.photo && !draft.photoRemoved) show(url); }).catch(() => {});
   }
-  const el = h('div', { class: 'stack' }, h('h3', { text: 'Bonfoto' }), preview, status, h('div', { class: 'btnrow' }, pick, read, remove), input);
-  return { el, pick: () => input.click(), has: () => Boolean(draft.photo || (tx?.photoId && !draft.photoRemoved)) };
+  const el = h('div', { class: 'stack' }, h('h3', { text: 'Bonfoto' }), frame, h('div', { class: 'btnrow' }, pick, read, remove), input);
+  return { el, status, pick: () => input.click(), has: () => Boolean(draft.photo || (tx?.photoId && !draft.photoRemoved)) };
 }
 
 function openSettlementEdit(tx) {

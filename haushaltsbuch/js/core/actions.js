@@ -1,5 +1,5 @@
 // Alle Änderungen am Zustand. Ungültige Eingaben werfen Error mit deutscher Meldung.
-import { isDate, isMonthKey, periodOf, periodRange, today as localToday } from './dates.js';
+import { DAY_RULES, isDate, isMonthKey, periodOf, periodRange, today as localToday } from './dates.js';
 import { INTERVALS, ACCOUNT_TYPES, TX_TYPES, uid } from './model.js';
 import { splitShares, pctByIncome } from './money.js';
 import { accountBalance, occurrences, personBalance, planFor, pots } from './calc.js';
@@ -130,7 +130,7 @@ export function deleteTx(state, id) {
 export function saveRecurring(state, data, today = localToday()) {
   const old = data.id ? find(state.recurring, data.id, 'Vorlage') : null;
   const merged = {
-    type: 'expense', interval: 1, start: null, end: null, toAccountId: null, categoryId: null,
+    type: 'expense', interval: 1, rule: null, start: null, end: null, toAccountId: null, categoryId: null,
     fund: 'month', split: null, paused: false, cancelBy: null, bookedUntil: null, note: '',
     ...old,
     ...data,
@@ -139,6 +139,8 @@ export function saveRecurring(state, data, today = localToday()) {
   merged.name = requireName(merged.name);
   need(isAmount(merged.amount), 'Bitte gib einen Betrag größer als 0 ein.');
   need(INTERVALS.includes(merged.interval), 'Unbekanntes Intervall.');
+  merged.rule ||= null;
+  need(merged.rule === null || DAY_RULES.includes(merged.rule), 'Unbekannter Termin.');
   for (const key of ['start', 'end', 'cancelBy', 'bookedUntil']) {
     merged[key] ||= null;
     need(merged[key] === null || isDate(merged[key]), 'Bitte gib ein gültiges Datum an.');
@@ -164,7 +166,7 @@ export function saveRecurring(state, data, today = localToday()) {
   // Nach einer Pause nichts nachbuchen
   if (old?.paused && !merged.paused) skipUntil(merged, today);
   // Verschobener Zahltag: im schon gebuchten Budgetmonat nicht ein zweites Mal buchen
-  if (old?.bookedUntil && merged.bookedUntil && (old.start !== merged.start || old.interval !== merged.interval)) {
+  if (old?.bookedUntil && merged.bookedUntil && (old.start !== merged.start || old.interval !== merged.interval || (old.rule ?? null) !== merged.rule)) {
     const { startDay } = state.settings;
     const bookedPeriod = periodOf(merged.bookedUntil, startDay);
     const alreadyBooked = state.tx.some((t) => t.recurringId === old.id && t.occDate && periodOf(t.occDate, startDay) === bookedPeriod);

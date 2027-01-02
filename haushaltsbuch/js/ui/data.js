@@ -67,7 +67,7 @@ export function dataView() {
       h('div', { class: 'btnrow' },
         button('Backup erstellen', openBackup, 'primary'),
         button('Als CSV exportieren', exportCsv)),
-      h('p', { class: 'hint', text: 'Leg die Datei in „Dateien“ oder iCloud Drive ab, nie in einen öffentlichen Ordner.' })),
+      h('p', { class: 'hint', text: 'Empfohlener Ablageort: „Dateien“ oder iCloud Drive, kein öffentlicher Ordner.' })),
     card('Wiederherstellen',
       h('p', { class: 'muted', text: 'Ersetzt alle Daten durch den Inhalt einer Backup-Datei. Vorher siehst du, was drin ist.' }),
       restoreButton()),
@@ -293,7 +293,7 @@ export function rescueView(error, done) {
   const status = h('p', { class: 'hint', 'aria-live': 'polite' });
   return [
     card('Deine Daten sind beschädigt',
-      h('p', { text: 'Ich ändere nichts, bis du einen Stand wiederhergestellt hast.' }),
+      h('p', { text: 'Bis zur Wiederherstellung eines Stands wird nichts verändert.' }),
       error ? h('p', { class: 'small muted', text: String(error) }) : null),
     card('Schnappschuss laden', snapshots),
     card('Backup-Datei laden', restoreButton(done)),
